@@ -489,18 +489,65 @@ export interface PublishManifest {
   // Referenced but unreadable or empty — shown on the page as missing.
   skipped: string[];
   homePath?: string;
-  // PUBLISH.md at the top of the vault, rewritten like a page: the landing a
-  // private site's sign-in page shows (see LANDING_PATH).
+  // The site's PUBLISH.md, rewritten like a page: the landing a
+  // private site's sign-in page shows (see landingPaths).
   landing?: string;
   bytes: number;
 }
 
-// A note named PUBLISH.md at the top of the vault is not a page: it is the
-// author's pitch on a private site's sign-in page. It goes along with every
-// publish of the vault, selected or not, and is listed for consent like any
+// A note named PUBLISH.md is the author's pitch on a private site's sign-in
+// page, not a page. One vault can hold several sites, each in its own folder,
+// so a site's own PUBLISH.md beats the one at the top of the vault. It goes
+// along with every publish, ticked or not, and is listed for consent like any
 // file that leaves the vault.
-const LANDING_PATH = /^publish\.md$/i;
-export const isLandingPath = (path: string): boolean => LANDING_PATH.test(path);
+const LANDING_NAME = /(^|\/)publish\.md$/i;
+
+const parentOf = (path: string): string => path.slice(0, Math.max(0, path.lastIndexOf("/")));
+
+// Every PUBLISH.md that could be this site's landing, best first; none of them
+// is published as a page. In order:
+//   1. the vault's own, when the whole vault is the site
+//   2. one ticked by itself, outside the top of the vault
+//   3. one in a ticked folder — the folder with most of the site's pages first
+//   4. one in a folder above a ticked folder
+//   5. one in (or above) the folder all the pages share
+//   6. the vault's own
+// Ticked folders come before the shared one because a site is often a folder
+// plus a board or two from elsewhere, which share nothing but the vault.
+export function landingPaths(files: Pick<SourceFile, "path">[], sel: PublishSelection): string[] {
+  const byFolder = new Map<string, string>();
+  for (const f of files) {
+    if (LANDING_NAME.test(f.path)) byFolder.set(parentOf(f.path), f.path);
+  }
+  if (!byFolder.size) return [];
+
+  const pages = files.map((f) => f.path).filter((p) => isPublishablePage(p) && !LANDING_NAME.test(p) && isSelected(sel, p));
+  const above = (folder: string): string[] => {
+    const chain: string[] = [];
+    for (let dir = parentOf(folder); dir; dir = parentOf(dir)) chain.push(dir);
+    return chain;
+  };
+  const filePaths = new Set(files.map((f) => f.path));
+  const count = (folder: string) => pages.filter((p) => p.startsWith(folder + "/")).length;
+  const folders = sel.include
+    .filter((r) => r !== "" && !filePaths.has(r))
+    .map((folder) => ({ folder, pages: count(folder) }))
+    .sort((a, b) => b.pages - a.pages || comparePaths(a.folder, b.folder))
+    .map((f) => f.folder);
+
+  let shared = pages.length ? parentOf(pages[0]) : "";
+  for (const p of pages) while (shared && !p.startsWith(shared + "/")) shared = parentOf(shared);
+
+  const found = [
+    ...(sel.include.includes("") ? [byFolder.get("")] : []),
+    ...sel.include.filter((r) => LANDING_NAME.test(r) && parentOf(r) !== "" && filePaths.has(r)),
+    ...folders.map((f) => byFolder.get(f)),
+    ...folders.flatMap(above).map((f) => byFolder.get(f)),
+    ...(shared ? [shared, ...above(shared)] : []).map((f) => byFolder.get(f)),
+    byFolder.get(""),
+  ];
+  return [...new Set(found.filter((p): p is string => !!p))];
+}
 
 // Notes whose name says "start here" become the site's home page when they
 // sit at the top of the selection; otherwise the server takes the first page.
@@ -512,9 +559,10 @@ export interface BuildProgress {
 
 // Step 1 of the pipeline: everything the server needs, computed locally.
 export async function buildManifest(source: PublishSource, sel: PublishSelection, onProgress: BuildProgress = () => {}): Promise<PublishManifest> {
-  const landingFile = source.files().find((f) => isLandingPath(f.path));
+  const landings = landingPaths(source.files(), sel);
+  const landingFile = landings.length ? source.stat(landings[0]) : null;
   const notes = source.files()
-    .filter((f) => isPublishablePage(f.path) && isSelected(sel, f.path) && !isLandingPath(f.path))
+    .filter((f) => isPublishablePage(f.path) && isSelected(sel, f.path) && !landings.includes(f.path))
     .sort((a, b) => sortKey(a.path).localeCompare(sortKey(b.path), undefined, { numeric: true, sensitivity: "base" }) || comparePaths(a.path, b.path));
   const slugs = assignSlugs(notes.map((n) => n.path));
 
@@ -739,8 +787,9 @@ export function estimateSelection(
   let bytes = 0;
   const attached = new Map<string, number>();
   const byPath = new Map(files.map((f) => [f.path, f]));
+  const landings = new Set(landingPaths(files, sel));
   for (const f of files) {
-    if (!isPublishablePage(f.path) || !isSelected(sel, f.path) || isLandingPath(f.path)) continue;
+    if (!isPublishablePage(f.path) || !isSelected(sel, f.path) || landings.has(f.path)) continue;
     notes++;
     bytes += f.size;
     for (const target of linksOf(f.path)) {
@@ -776,8 +825,9 @@ export function changesSincePublish(
   const since = lastPublishedAt ? Date.parse(lastPublishedAt) : NaN;
   if (Number.isNaN(since)) return changes;
   const agreed = new Set(consented);
+  const landings = new Set(landingPaths(files, sel));
   for (const f of files) {
-    if (!isPublishablePage(f.path) || !isSelected(sel, f.path) || isLandingPath(f.path)) continue;
+    if (!isPublishablePage(f.path) || !isSelected(sel, f.path) || landings.has(f.path)) continue;
     if (!agreed.has(f.path)) changes.set(f.path, "new");
     else if (f.mtime > since) changes.set(f.path, "edited");
   }

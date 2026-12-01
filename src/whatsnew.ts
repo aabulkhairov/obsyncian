@@ -10,6 +10,13 @@ export interface ReleaseNote {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.43",
+    notes: [
+      "### 📁 Each site can have its own PUBLISH.md",
+      "Several sites in one vault? Put a **PUBLISH.md** in a site's own folder, and Publish uses it for that site instead of the one at the top of the vault — cover, link preview and request question included. The top one stays as the fallback.",
+    ].join("\n"),
+  },
+  {
     version: "1.0.42",
     notes: [
       "### ⚠️ A heads-up when two sync tools share a vault",

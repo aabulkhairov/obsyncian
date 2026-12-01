@@ -3,7 +3,7 @@ import LZString from "lz-string";
 import { resolve as resolvePath } from "path";
 import { describe, expect, it } from "vitest";
 import { ApiError, type ApiClient } from "../src/api";
-import {
+import { landingPaths,
   ASSET_PREFIX,
   PAGE_PREFIX,
   COMMIT_CHUNK_PAGES,
@@ -341,6 +341,34 @@ describe("publishing", () => {
     const fake = new FakePublishApi();
     await publishManifest(api(fake), fake.site.id, m, src);
     expect(fake.calls.commit.at(-1)).toMatchObject({ final: true, landing_markdown: m.landing });
+  });
+
+  it("prefers the site folder's PUBLISH.md over the vault's", async () => {
+    const src = new MemorySource()
+      .note("PUBLISH.md", "the vault's")
+      .note("SaaS/PUBLISH.md", "SaaS pitch")
+      .note("SaaS/A.md", "a").note("SaaS/Deep/B.md", "b").note("SaaS/Deep/PUBLISH.md", "an ordinary note here")
+      .note("Deals/C.md", "c")
+      .note("Group/PUBLISH.md", "group pitch").note("Group/One/D.md", "d").note("Group/One/E.md", "e")
+      .note("Boards/X.md", "x");
+    const pick = (include: string[], exclude: string[] = []) => landingPaths(src.files(), sel(include, exclude))[0];
+
+    expect(pick(["SaaS"])).toBe("SaaS/PUBLISH.md");
+    expect(pick(["SaaS", "Boards/X.md"])).toBe("SaaS/PUBLISH.md"); // a folder plus one note from elsewhere
+    expect(pick(["SaaS", "PUBLISH.md"])).toBe("SaaS/PUBLISH.md"); // the top one ticked too
+    expect(pick(["Deals"])).toBe("PUBLISH.md"); // none of its own
+    expect(pick(["Group/One"])).toBe("Group/PUBLISH.md"); // in the folder above
+    expect(pick(["Group/One/D.md", "Group/One/E.md"])).toBe("Group/PUBLISH.md"); // notes ticked one by one
+    expect(pick(["Deals", "Group/PUBLISH.md"])).toBe("Group/PUBLISH.md"); // ticked by itself
+    expect(pick(["Group", "SaaS"])).toBe("Group/PUBLISH.md"); // equal pages: by name
+    expect(pick([""])).toBe("PUBLISH.md"); // the whole vault
+    expect(pick(["SaaS"], ["SaaS/PUBLISH.md"])).toBe("SaaS/PUBLISH.md"); // the tick doesn't matter, as at the top
+
+    const m = await buildManifest(src, sel(["SaaS", "PUBLISH.md"]));
+    expect(m.landing).toBe("SaaS pitch");
+    expect(m.attachments).toEqual(["SaaS/PUBLISH.md"]); // consent names the one that is sent
+    expect(m.pages.map((p) => p.path).sort()).toEqual(["SaaS/A.md", "SaaS/Deep/B.md", "SaaS/Deep/PUBLISH.md"]);
+    expect(estimateSelection(src.files(), sel(["SaaS", "PUBLISH.md"]), () => []).notes).toBe(3);
   });
 
   it("sends an empty landing when there is no PUBLISH.md, so a deleted one comes off the site", async () => {
