@@ -24,6 +24,7 @@ import { landingPaths,
   setSelected,
   siteSlugProblem,
   stripFrontmatter,
+  isPublicNote,
   type PublishSelection,
   type PublishSource,
   type SourceFile, changesSincePublish, describeChanges } from "../src/publish";
@@ -289,6 +290,29 @@ describe("manifest", () => {
     expect(stripFrontmatter("﻿---\r\na: 1\r\n---\r\nbody")).toBe("body");
     expect(stripFrontmatter("body\n---\na: 1\n---\n")).toBe("body\n---\na: 1\n---\n");
     expect(stripFrontmatter("---\nnot closed")).toBe("---\nnot closed");
+  });
+
+  it("reads public: true from frontmatter only", () => {
+    expect(isPublicNote("---\npublic: true\n---\nbody")).toBe(true);
+    expect(isPublicNote("\ufeff---\r\ntags: [a]\r\nPublic: yes\r\n---\r\nbody")).toBe(true);
+    expect(isPublicNote("---\npublic: \"true\"\n---\n")).toBe(true);
+    expect(isPublicNote("---\npublic: false\n---\nbody")).toBe(false);
+    expect(isPublicNote("---\nmeta:\n  public: true\n---\nbody")).toBe(false);
+    expect(isPublicNote("public: true\n")).toBe(false);
+    expect(isPublicNote("body\n---\npublic: true\n---\n")).toBe(false);
+  });
+
+  it("marks notes with public: true as public pages", async () => {
+    const src = new MemorySource()
+      .note("Book/Chapter 1.md", "---\npublic: true\n---\n# Chapter 1\ntext")
+      .note("Book/Chapter 2.md", "---\npublic: false\n---\n# Chapter 2\ntext")
+      .note("Book/Chapter 3.md", "# Chapter 3\ntext");
+    const m = await buildManifest(src, sel([""]));
+    const byPath = Object.fromEntries(m.pages.map((p) => [p.path, p]));
+    expect(byPath["Book/Chapter 1.md"].public).toBe(true);
+    expect(byPath["Book/Chapter 2.md"]).not.toHaveProperty("public");
+    expect(byPath["Book/Chapter 3.md"]).not.toHaveProperty("public");
+    expect(byPath["Book/Chapter 1.md"].content_markdown).not.toMatch(/public:/);
   });
 
   it("falls back to the file name for a title", async () => {

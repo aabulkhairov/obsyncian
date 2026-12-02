@@ -136,8 +136,9 @@ export interface PublishPlanResult {
   bytes_remaining: number;
 }
 
-// One page of a snapshot (PublishSnapshot#normalize). `gated` is never sent
-// until P5.
+// One page of a snapshot (PublishSnapshot#normalize). `public` is the note's
+// own `public: true` frontmatter: on a Private site it opens that note to
+// everyone, no access request needed. Left out otherwise.
 export interface PublishPageInput {
   path: string;
   slug: string;
@@ -149,6 +150,7 @@ export interface PublishPageInput {
   excerpt?: string;
   source_modified_at?: string;
   content_markdown: string;
+  public?: true;
 }
 
 export interface PublishCommitBody {

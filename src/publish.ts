@@ -264,6 +264,15 @@ export function stripFrontmatter(markdown: string): string {
   return markdown.replace(/^﻿/, "").replace(FRONTMATTER, "");
 }
 
+// `public: true` in a note's frontmatter (an Obsidian checkbox property writes
+// exactly that; "yes" and a quoted "true" count too). Anything else, or no
+// frontmatter at all, is not public.
+export function isPublicNote(markdown: string): boolean {
+  const front = markdown.replace(/^﻿/, "").match(FRONTMATTER);
+  if (!front) return false;
+  return /^public[ \t]*:[ \t]*["']?(true|yes)["']?[ \t]*(#.*)?$/im.test(front[0]);
+}
+
 // PublishRenderer#mask_code, mirrored: fenced blocks and inline code are
 // lifted out before any rewriting and put back after, so a note ABOUT
 // wikilink syntax publishes verbatim.
@@ -568,6 +577,7 @@ export async function buildManifest(source: PublishSource, sel: PublishSelection
 
   // Pass 1: read every note once, and find what it points at.
   const bodies = new Map<string, string>();
+  const publicPaths = new Set<string>();
   const referenced = new Set<string>();
   const boardPaths = new Set<string>();
   for (const [i, note] of notes.entries()) {
@@ -577,7 +587,9 @@ export async function buildManifest(source: PublishSource, sel: PublishSelection
       boardPaths.add(note.path);
       continue;
     }
-    const body = stripFrontmatter(await source.read(note.path));
+    const raw = await source.read(note.path);
+    if (isPublicNote(raw)) publicPaths.add(note.path);
+    const body = stripFrontmatter(raw);
     bodies.set(note.path, body);
     for (const ref of referencedFiles(body, note.path, (l, f) => source.resolve(l, f))) referenced.add(ref);
     for (const board of referencedBoards(body, note.path, (l, f) => source.resolve(l, f))) boardPaths.add(board);
@@ -730,7 +742,7 @@ export async function buildManifest(source: PublishSource, sel: PublishSelection
     if (section) page.nav_section = section;
     const excerpt = board ? clip(boardTexts.get(note.path) ?? "") || undefined : excerptFor(content);
     if (excerpt) page.excerpt = excerpt;
-    // TODO(P5): `gated` per page arrives with the gate; never sent before.
+    if (publicPaths.has(note.path)) page.public = true;
     return page;
   });
 
