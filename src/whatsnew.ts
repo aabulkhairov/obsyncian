@@ -10,6 +10,13 @@ export interface ReleaseNote {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.44",
+    notes: [
+      "### 📖 Let readers try the first chapters of a private site",
+      "Add `public: true` to a note's properties and republish: on a private site, that note opens to everyone, no request needed. The other notes stay in the list, blurred, and a click on one opens the request form right on the page — with your question from PUBLISH.md. Approving a reader opens the whole site, as before.",
+    ].join("\n"),
+  },
+  {
     version: "1.0.43",
     notes: [
       "### 📁 Each site can have its own PUBLISH.md",
