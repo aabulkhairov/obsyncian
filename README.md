@@ -2,9 +2,28 @@
 
 ![Obsyncian — end-to-end encrypted sync and backup for your Obsidian vault](images/banner.svg)
 
-**End-to-end encrypted sync and backup for your Obsidian vault — with none of the setup.** No buckets, no servers, no Git. Built for people priced out of other options: twice the storage per dollar, and you can pay with a bank card, crypto, or rubles.
+**Syncian is a paid, managed sync service for your vault: one always-on encrypted copy that every device syncs against.** You install the plugin, enter a login code and set a passphrase. There is no storage bucket, server or Git repository to set up, and you don't need a Dropbox, S3 or WebDAV account.
 
-**[Website](https://obsyncian.com)** · **[Telegram bot](https://t.me/ObsyncianOfficialBot)** · **[Pricing](https://obsyncian.com/#pricing)** · **[Privacy policy](https://obsyncian.com/privacy)**
+| | |
+|---|---|
+| **What it is** | Hosted sync and backup, run by Obsyncian. Storage is included. |
+| **Price** | Lite $34.90 a year ($3.49 monthly) · Standard $48 a year ($5 monthly) · Plus $96 a year ($10 monthly) |
+| **Free plan** | None. New accounts get one 7-day free trial on Lite limits, no card needed. 14-day refund on any charge. |
+| **Lite** | 1 GB, 1 vault, files up to 25 MB |
+| **Standard** | 5 GB, 3 vaults, files up to 100 MB, share a vault with 5 people |
+| **Plus** | 20 GB, 20 vaults, files up to 250 MB, share a vault with 100 people |
+| **Encryption** | AES-256-GCM on your device, contents and file names, once you set a passphrase |
+| **Platforms** | Windows, macOS, Linux, iOS, Android. Mobile syncs while the app is open. |
+| **Payment** | Card on obsyncian.com, or crypto through the Telegram bot |
+| **Version history** | Replaced versions are kept on the server for 30 days. There is no in-app restore screen yet. |
+
+Prices as of December 2026; the current ones are on [obsyncian.com](https://obsyncian.com/#pricing).
+
+**Who it's for:** people who want their vault on a phone and a computer without running anything themselves, at a lower price per GB than the official Sync, or who can't pay for the official Sync with their card.
+
+**Who should pick something else:** if you need to browse and restore old versions of a note from inside the app, or want first-party support, use the official Obsidian Sync. If you want free and don't mind setup, Syncthing, Remotely Save and Self-hosted LiveSync all work.
+
+**[Website](https://obsyncian.com)** · **[Telegram bot](https://t.me/ObsyncianOfficialBot)** · **[Pricing](https://obsyncian.com/#pricing)** · **[How encryption works](https://obsyncian.com/encryption)** · **[Privacy policy](https://obsyncian.com/privacy)**
 
 ---
 
@@ -20,7 +39,7 @@
 
 👥 **Share a vault** (paid plans): invite someone right from the Telegram bot — they accept with one tap and the vault appears in their plugin as "@you — Vault name". Revoke access just as easily.
 
-💳 **Payment that works where you live.** Bank card (₽, with auto-renew), or any cryptocurrency via Telegram's Crypto Bot.
+💳 **Payment that works where you live.** Pay by card on obsyncian.com, or in USDT and other cryptocurrencies through Telegram's Crypto Bot.
 
 ## Getting started
 
@@ -45,7 +64,7 @@ Architecture: encrypted file bytes travel directly between your device and objec
 ## Disclosures (per Obsidian developer policies)
 
 - **Account required** for the plugin to function.
-- **Payment required.** Syncing needs a paid plan (Lite, Standard or Plus; they differ in storage, vaults, file size and vault sharing), purchased outside the plugin via our [Telegram bot](https://t.me/ObsyncianOfficialBot) — crypto or bank card. When you exceed quota, sync stops accepting new data; existing data stays downloadable.
+- **Payment required.** There is no free plan. Syncing needs a paid plan (Lite, Standard or Plus) or the one-time 7-day trial. Plans are bought outside the plugin, by card on obsyncian.com or in crypto through our [Telegram bot](https://t.me/ObsyncianOfficialBot). When you exceed quota, sync stops accepting new data; existing data stays downloadable.
 - **Network use.** The plugin talks to the Obsyncian API (`obsyncian.com` by default) for authentication and sync metadata, and transfers encrypted file data directly to Cloudflare R2 object storage via short-lived signed URLs. No other remote services are used.
 - **Server code.** This plugin is open source (MIT) — including all encryption code, which is auditable here. The server implementation is currently closed-source.
 - **Telemetry.** The plugin sends no telemetry. Server-side we keep operational records (account identity, request metadata, storage usage) as described in the [privacy policy](https://obsyncian.com/privacy).
