@@ -371,6 +371,11 @@ export class SyncEngine {
   // version and the conflict resolves itself; one still at the same version
   // after that pull is stuck (see pull).
   private conflicted = new Map<string, number>();
+  // Paths where a file this device had no record of was refused as a new
+  // file because the server already has one there (path_taken). Normally the
+  // next pull delivers that file and the two are matched up; a path still
+  // without a record after that pull is stuck the same way (see pull).
+  private refusedNew = new Set<string>();
   private lastRescanAt = 0;
   // Downloads this cycle that a lost connection cut off (see applyTracked).
   private interruptedIds = new Set<string>();
@@ -446,7 +451,7 @@ export class SyncEngine {
       if (decision === "restore") await this.queueMissingForRestore();
       this.cb.onStatus("pulling…");
       await this.pull(report);
-      this.cb.onStatus("pushing…");
+      this.cb.onStatus("checking for changes…");
       await this.push(report);
       // Once the account is over quota every further push fails identically,
       // so don't even attempt the config pass — the vault push already flagged
@@ -549,8 +554,16 @@ export class SyncEngine {
     // the name was unwritable here — and the file was later edited locally.
     // Re-read the feed from the start once; the up-to-date entries are
     // self-echoes, the stuck ones get pulled and merged like any remote edit.
-    const stuck = [...this.conflicted].some(([id, v]) => (this.state.files[id]?.version ?? 0) === v);
+    //
+    // The same goes for a file this device has but never recorded, whose twin
+    // on the server is behind the cursor: each push offers it as new, under a
+    // fresh id, and is refused because the path is taken. The re-read
+    // delivers the server's file, and the two are matched or merged.
+    const known = this.refusedNew.size ? new Set(Object.values(this.state.files).map((e) => e.path)) : null;
+    const stuck = [...this.conflicted].some(([id, v]) => (this.state.files[id]?.version ?? 0) === v)
+      || [...this.refusedNew].some((path) => !known!.has(path));
     this.conflicted.clear();
+    this.refusedNew.clear();
     if (stuck && now - this.lastRescanAt >= RESCAN_MIN_INTERVAL_MS) {
       this.lastRescanAt = now;
       const resume = this.state.cursor;
@@ -1290,7 +1303,10 @@ export class SyncEngine {
       }
       processed++;
       if (processed % 5 === 0 || processed === localFiles.length) {
-        this.cb.onStatus(progressText("pushing", processed, localFiles.length));
+        // "checking", not "pushing": this counts files looked at, nearly all
+        // of them unchanged and skipped. What was actually sent is in the
+        // report (↑ N uploaded).
+        this.cb.onStatus(progressText("checking", processed, localFiles.length));
       }
       // See the matching comment in pull() — unchanged files skip instantly
       // (no real I/O to await), which can starve the renderer of a chance
@@ -1506,6 +1522,7 @@ export class SyncEngine {
       report.deferred.push(job.path);
       if (e.code === "version_conflict") this.conflicted.set(job.fileId, job.entry?.version ?? 0);
       if (e.code === "path_taken" && job.entry) this.yieldPath(job.path, job.fileId);
+      if (e.code === "path_taken" && !job.entry) this.refusedNew.add(job.path);
     } else if (e instanceof ApiError && e.code === "vault_encrypting") {
       // Another device is encrypting this vault. Stop pushing; the local
       // changes stay here and go up to the encrypted copy afterwards.

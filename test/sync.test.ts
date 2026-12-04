@@ -2072,3 +2072,29 @@ describe("an upload whose reply was lost", () => {
     expect(b.vault.read("n.md")).toBe("Давай познакомимся! Напиши о себе");
   });
 });
+
+describe("a file this device has but never recorded, already on the server", () => {
+  it("is matched to the server's file instead of being offered as new every cycle", async () => {
+    const { server, a, b } = setup();
+    a.vault.write("Why me?.md", "same text");
+    await a.engine.sync();
+    // B can't create that name, so the pull skips it and moves the cursor on.
+    await b.engine.sync();
+    // Then the file turns up on B anyway (copied in Finder, another tool).
+    b.vault.write("Why me?.md", "same text");
+
+    const first = await b.engine.sync();
+    expect(first?.deferred).toEqual(["Why me?.md"]);
+    const settled = await b.engine.sync();
+    expect(settled?.deferred).toEqual([]);
+    expect(settled?.errors).toEqual([]);
+
+    const live = [...server.entries.values()].filter((e) => !e.deleted);
+    expect(live.length).toBe(1);
+    const blobs = server.blobs.size;
+    const quiet = await b.engine.sync();
+    expect(quiet?.pushed).toBe(0);
+    expect(quiet?.deferred).toEqual([]);
+    expect(server.blobs.size).toBe(blobs);
+  });
+});
