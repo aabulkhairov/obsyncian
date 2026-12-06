@@ -1,7 +1,7 @@
 {
   "id": "obsyncian",
   "name": "Syncian",
-  "version": "1.0.44",
+  "version": "1.0.45",
   "minAppVersion": "1.8.7",
   "description": "Managed end-to-end encrypted vault sync for desktop and mobile. No storage bucket or server to set up. Requires a paid Obsyncian plan; 7-day free trial, no card needed.",
   "author": "Almas Abulkhairov",
