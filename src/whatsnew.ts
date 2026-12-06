@@ -10,6 +10,17 @@ export interface ReleaseNote {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.45",
+    notes: [
+      "### 📦 node_modules folders stay out of sync",
+      "If your vault holds a code project, its `node_modules` folder — often tens of thousands of files that `npm install` recreates anywhere — is no longer uploaded. Anything already synced is left alone. Want them in the cloud anyway? Turn off **Skip node_modules folders** in settings.",
+      "### 🔎 “Checking”, not “pushing”",
+      "While Syncian looks through your vault for changes, the status now says **checking 120/400** — it was never uploading all of them, only the files that changed. A file the server kept refusing no longer gets re-sent on every sync.",
+      "### 💳 Your plan, in settings",
+      "Settings now show when a free trial ends, with a button to choose a plan on your account page.",
+    ].join("\n"),
+  },
+  {
     version: "1.0.44",
     notes: [
       "### 📖 Let readers try the first chapters of a private site",

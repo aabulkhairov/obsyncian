@@ -270,7 +270,7 @@ export class ApiClient {
     return this.req("DELETE", "/v1/auth/session", undefined, true, 5_000);
   }
 
-  me(): Promise<{ email: string; plan: string; storage_used: number; storage_limit: number; sync_entitled?: boolean }> {
+  me(): Promise<{ email: string; plan: string; storage_used: number; storage_limit: number; sync_entitled?: boolean; trial_until?: string | null }> {
     return this.req("GET", "/v1/me");
   }
 

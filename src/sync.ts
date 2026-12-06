@@ -173,9 +173,16 @@ interface SyncCallbacks {
   conflictMode(): ConflictMode; // how to resolve overlapping concurrent edits
 }
 
+// A rule is a folder path from the vault root ("Private", "Work/Drafts"), or
+// "**/name" for a folder of that name at any depth ("**/node_modules").
 export function isExcluded(path: string, excludes: string[]): boolean {
   return excludes.some((prefix) => {
     const clean = prefix.replace(/\/+$/, "");
+    if (clean.startsWith("**/")) {
+      const name = clean.slice(3);
+      // A folder, so the last segment (the file's own name) doesn't count.
+      return name !== "" && !name.includes("/") && path.split("/").slice(0, -1).includes(name);
+    }
     return clean !== "" && (path === clean || path.startsWith(clean + "/"));
   });
 }

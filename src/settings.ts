@@ -17,6 +17,9 @@ export interface ObsyncSettings {
   passphrase: string;
   syncIntervalSeconds: number;
   excludedFolders: string;
+  // Leave node_modules folders (a code project's installed libraries, often
+  // tens of thousands of files) out of sync, wherever they are in the vault.
+  skipNodeModules: boolean;
   conflictResolution: ConflictMode;
   paused: boolean;
   // Set automatically when the server rejects a push for quota_exceeded — the
@@ -108,6 +111,7 @@ export const DEFAULT_SETTINGS: ObsyncSettings = {
   passphrase: "",
   syncIntervalSeconds: 300,
   excludedFolders: "",
+  skipNodeModules: true,
   conflictResolution: "merge",
   paused: false,
   quotaBlocked: false,
@@ -175,6 +179,23 @@ export function deviceLabel(isMobile: boolean, vaultName: string, installId: str
 // "Create vault" on a second device is the usual way people hit the vault
 // limit: they meant to sync a vault they already have. The server's bare
 // "Your plan allows 3 synced vault(s)." gave them no way forward.
+// Where a plan is chosen: the account page, which every login method reaches
+// (the bot's /upgrade is no use to someone who signed up by email).
+export function plansUrl(serverUrl: string): string {
+  return `${serverUrl.replace(/\/+$/, "")}/account#upgrade`;
+}
+
+// The Plan row in settings: only while there is something to say.
+export function planNotice(trialUntil: string | null, paymentBlocked: boolean, locale?: string): { name: string; desc: string } | null {
+  if (paymentBlocked) {
+    return { name: "Sync is paused", desc: "This account has no active plan. Your notes stay on this device." };
+  }
+  const end = trialUntil ? new Date(trialUntil) : null;
+  if (!end || Number.isNaN(end.getTime())) return null;
+  const when = end.toLocaleString(locale, { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+  return { name: "Free trial", desc: `Sync is free until ${when}. Choose a plan before then to keep it from pausing.` };
+}
+
 export function createVaultErrorMessage(e: unknown): string {
   if (e instanceof ApiError && e.code === "vault_limit_reached") {
     return (
@@ -190,6 +211,12 @@ export function parseExcludes(excludedFolders: string): string[] {
     .split(/[\n,]/)
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+// Every rule the sync engine skips by: the user's folders plus the built-in
+// one for node_modules (see isExcluded for the "**/" form).
+export function syncExcludes(settings: Pick<ObsyncSettings, "excludedFolders" | "skipNodeModules">): string[] {
+  return [...parseExcludes(settings.excludedFolders), ...(settings.skipNodeModules ? ["**/node_modules"] : [])];
 }
 
 type FetchState<T> = null | { error: string } | T;
@@ -209,6 +236,9 @@ export class ObsyncSettingTab extends PluginSettingTab {
   // Also fetched unprompted once logged in: whether the account already has
   // vaults decides which linking path the screen leads with.
   private vaultsFetchStarted = false;
+  // When the free trial ends, asked once each time Settings opens.
+  private trialUntil: string | null = null;
+  private trialFetchedFor = "";
   private publish: PublishSettingsSection;
 
   constructor(app: App, plugin: ObsyncPlugin) {
@@ -221,6 +251,8 @@ export class ObsyncSettingTab extends PluginSettingTab {
   // elsewhere (another device, the web) shows up.
   hide(): void {
     this.publish.reset();
+    this.trialUntil = null;
+    this.trialFetchedFor = "";
   }
 
   display(): void {
@@ -283,6 +315,8 @@ export class ObsyncSettingTab extends PluginSettingTab {
           this.display();
         })
       );
+
+    this.displayPlan(containerEl);
 
     if (!s.vaultId) {
       this.displayVaultLink(containerEl);
@@ -357,6 +391,16 @@ export class ObsyncSettingTab extends PluginSettingTab {
       .addTextArea((text) =>
         text.setPlaceholder("Private, Scratch").setValue(s.excludedFolders).onChange(async (value) => {
           s.excludedFolders = value;
+          await this.plugin.saveSettings();
+        })
+      );
+
+    new Setting(containerEl)
+      .setName("Skip node_modules folders")
+      .setDesc("A code project's node_modules can hold tens of thousands of files that npm install recreates on any computer. On: they stay on this device and aren't synced. Files already synced are not deleted anywhere.")
+      .addToggle((toggle) =>
+        toggle.setValue(s.skipNodeModules).onChange(async (value) => {
+          s.skipNodeModules = value;
           await this.plugin.saveSettings();
         })
       );
@@ -548,6 +592,35 @@ export class ObsyncSettingTab extends PluginSettingTab {
     // They may have logged in (or left) while this was in flight — repainting
     // the login screen over the account view would be worse than doing nothing.
     if (!this.plugin.settings.apiToken) this.display();
+  }
+
+  private displayPlan(containerEl: HTMLElement): void {
+    const s = this.plugin.settings;
+    void this.fetchTrial();
+    const notice = planNotice(this.trialUntil, s.paymentBlocked);
+    if (!notice) return;
+    new Setting(containerEl)
+      .setName(notice.name)
+      .setDesc(notice.desc)
+      .addButton((btn) => btn.setButtonText("Choose a plan").setCta().onClick(() => window.open(plansUrl(s.serverUrl))));
+  }
+
+  // Repaints only when there is a trial to show, so Settings doesn't redraw
+  // under someone typing. Older servers don't send trial_until.
+  private async fetchTrial(): Promise<void> {
+    const token = this.plugin.settings.apiToken;
+    if (this.trialFetchedFor === token) return;
+    this.trialFetchedFor = token;
+    this.trialUntil = null;
+    try {
+      const { trial_until } = await this.plugin.api.me();
+      // Settings closed, or another account logged in, while this was in flight.
+      if (!trial_until || this.trialFetchedFor !== token || this.plugin.settings.apiToken !== token) return;
+      this.trialUntil = trial_until;
+      this.display();
+    } catch {
+      // offline: nothing to show, and nothing worth an error
+    }
   }
 
   private deviceName(): string {

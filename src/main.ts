@@ -4,7 +4,7 @@ import { AdapterBaseStore } from "./basestore";
 import { AdapterConfigStore } from "./configstore";
 import { Codec, PlainCodec } from "./codec";
 import { CryptoCodec, unlock } from "./crypto";
-import { DEFAULT_SETTINGS, ObsyncSettings, ObsyncSettingTab, SECOND_SYNC_TEXT, SECOND_SYNC_TITLE, clampSyncInterval, installIdOf, parseExcludes, stateWrittenElsewhere } from "./settings";
+import { DEFAULT_SETTINGS, ObsyncSettings, ObsyncSettingTab, SECOND_SYNC_TEXT, SECOND_SYNC_TITLE, clampSyncInterval, installIdOf, stateWrittenElsewhere, syncExcludes } from "./settings";
 import { ChangeSignal, LocalChanges } from "./signal";
 import { hostOf, noteConnectivity } from "./connectivity";
 import { SyncEngine, SyncReport, SyncState, adoptVaultState, emptySyncState } from "./sync";
@@ -94,7 +94,7 @@ export default class ObsyncPlugin extends Plugin {
       {
         onStatus: (text) => this.setStatus(text),
         saveState: () => this.savePersisted(),
-        excludes: () => parseExcludes(this.settings.excludedFolders),
+        excludes: () => syncExcludes(this.settings),
         syncConfig: () => this.settings.syncPlugins,
         conflictMode: () => this.settings.conflictResolution,
       }
@@ -147,7 +147,6 @@ export default class ObsyncPlugin extends Plugin {
     this.setStatus(this.settings.paused ? "paused" : "idle");
 
     this.addSettingTab(new ObsyncSettingTab(this.app, this));
-    if (this.secondSyncDetected) this.app.workspace.onLayoutReady(() => this.warnSecondSync());
 
     this.registerView(VIEW_TYPE_OBSYNC, (leaf) => new ObsyncStatusView(leaf, this));
     this.addRibbonIcon("refresh-cw", "Syncian sync status", () => this.activateView());
@@ -363,7 +362,7 @@ export default class ObsyncPlugin extends Plugin {
           await this.savePersisted();
         }
         new Notice(
-          "Syncian: sync needs an active plan — paused. Open the Obsyncian bot, run /upgrade, then press “Sync now”. Your notes stay on this device.",
+          `Syncian: sync needs an active plan — paused. Choose one at ${hostOf(this.settings.serverUrl)}/account, then press “Sync now”. Your notes stay on this device.`,
           10_000
         );
       }
@@ -659,7 +658,11 @@ export default class ObsyncPlugin extends Plugin {
     // A copy, not DEFAULT_SETTINGS' own object, which every load would share.
     this.settings.publishSites = { ...(this.settings.publishSites ?? {}) };
     this.lastNotesVersion = data?.lastNotesVersion;
-    if (stateWrittenElsewhere(data?.stateOwner, installIdOf(this.app))) this.secondSyncDetected = true;
+    // Another install's mark found at startup is NOT taken as a second sync
+    // tool: a vault copied or restored once, a re-added vault or cleared app
+    // storage (a new install id) all look the same, and are harmless. Only
+    // the file changing under a running plugin counts — see
+    // onExternalSettingsChange. The next save puts this install's mark on it.
     // Older builds stored the interval in minutes; carry the value over once.
     const stored = data?.settings as { syncIntervalMinutes?: number; syncIntervalSeconds?: number } | undefined;
     if (stored?.syncIntervalMinutes && !stored.syncIntervalSeconds) {
@@ -676,7 +679,8 @@ export default class ObsyncPlugin extends Plugin {
 
   // Obsidian calls this when data.json changes on disk and it wasn't us. The
   // file is not reloaded — what's in memory is this device's truth — only
-  // checked for another install's mark.
+  // checked for another install's mark: one arriving while this plugin runs
+  // means some other tool is copying the file here from another computer.
   async onExternalSettingsChange() {
     const data = (await this.loadData().catch(() => null)) as Partial<PersistedData> | null;
     if (!stateWrittenElsewhere(data?.stateOwner, installIdOf(this.app))) return;

@@ -8,7 +8,29 @@ import {
   deviceLabel,
   newInstallId,
   parseExcludes,
+  planNotice,
+  plansUrl,
 } from "../src/settings";
+
+describe("plan notice", () => {
+  it("shows the trial's end while it runs, and nothing on a paid plan", () => {
+    const notice = planNotice("2026-12-05T19:31:37Z", false, "en-US");
+    expect(notice?.name).toBe("Free trial");
+    expect(notice?.desc).toContain("December");
+    expect(planNotice(null, false)).toBeNull();
+    expect(planNotice("not a date", false)).toBeNull();
+  });
+
+  it("says sync is paused once the server refuses it, trial or not", () => {
+    expect(planNotice(null, true)?.name).toBe("Sync is paused");
+    expect(planNotice("2026-12-05T19:31:37Z", true)?.name).toBe("Sync is paused");
+  });
+
+  it("links the account page on whichever server is configured", () => {
+    expect(plansUrl("https://obsyncian.com")).toBe("https://obsyncian.com/account#upgrade");
+    expect(plansUrl("http://localhost:3000/")).toBe("http://localhost:3000/account#upgrade");
+  });
+});
 
 describe("TELEGRAM_CODE_RE", () => {
   // The whole point: these are the values that used to be pasted into the
