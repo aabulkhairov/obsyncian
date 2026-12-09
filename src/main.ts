@@ -68,7 +68,13 @@ export default class ObsyncPlugin extends Plugin {
 
     this.api = new ApiClient(
       () => this.settings.serverUrl,
-      () => this.settings.apiToken
+      () => this.settings.apiToken,
+      (url) => {
+        if (this.settings.serverUrl === url) return;
+        this.settings.serverUrl = url;
+        void this.savePersisted();
+        new Notice(`Syncian: obsyncian.com isn't reachable from this network, so this device now uses ${url}.`);
+      }
     );
     const configDir = this.app.vault.configDir;
     const pluginDir = this.manifest.dir ?? `${configDir}/plugins/${this.manifest.id}`;

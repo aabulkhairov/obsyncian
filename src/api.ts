@@ -243,10 +243,29 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, label = ""): Pro
   });
 }
 
+// Russia blocks obsyncian.com on many networks, and a person there gets a
+// login code by email or Telegram and then a plugin that never connects. The
+// mirror proxies the same API from another address, so when the default
+// server can't be reached at all, the request goes there instead, and the
+// mirror is remembered for this device. An answer from the server, even an
+// error, means it is reachable: only a failed connection or no answer at all
+// switches. Someone who typed their own server address is left alone.
+export const DEFAULT_SERVER_URL = "https://obsyncian.com";
+export const MIRROR_SERVER_URL = "https://ru.obsyncian.com";
+
+const stripSlash = (url: string) => url.trim().replace(/\/+$/, "");
+
+export function isUnreachable(e: unknown): boolean {
+  return !(e instanceof ApiError) || e.status === 0;
+}
+
 export class ApiClient {
   constructor(
     private baseUrl: () => string,
-    private token: () => string
+    private token: () => string,
+    // Called once the mirror answered where the default server didn't, so
+    // the caller can save it as this device's server.
+    private onMirror: (url: string) => void = () => {}
   ) {}
 
   config(): Promise<{ telegram_bot: string | null; telegram_login: boolean }> {
@@ -392,9 +411,30 @@ export class ApiClient {
   }
 
   private async req<T>(method: string, path: string, body?: unknown, auth = true, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
+    const base = stripSlash(this.baseUrl());
+    try {
+      return await this.send<T>(base, method, path, body, auth, timeoutMs);
+    } catch (e) {
+      if (base !== DEFAULT_SERVER_URL || !isUnreachable(e)) throw e;
+      let result: T;
+      try {
+        result = await this.send<T>(MIRROR_SERVER_URL, method, path, body, auth, timeoutMs);
+      } catch (mirrorError) {
+        // The mirror answered with an error: it is reachable, so it's the one
+        // to use, and its error is the real one. Unreachable too: offline.
+        if (isUnreachable(mirrorError)) throw e;
+        this.onMirror(MIRROR_SERVER_URL);
+        throw mirrorError;
+      }
+      this.onMirror(MIRROR_SERVER_URL);
+      return result;
+    }
+  }
+
+  private async send<T>(base: string, method: string, path: string, body: unknown, auth: boolean, timeoutMs: number): Promise<T> {
     const res = await withTimeout(
       requestUrl({
-        url: this.baseUrl().replace(/\/+$/, "") + path,
+        url: base + path,
         method,
         contentType: body === undefined ? undefined : "application/json",
         body: body === undefined ? undefined : JSON.stringify(body),

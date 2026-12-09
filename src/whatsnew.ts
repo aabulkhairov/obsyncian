@@ -10,6 +10,13 @@ export interface ReleaseNote {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.46",
+    notes: [
+      "### 🌐 Connects even where obsyncian.com is blocked",
+      "On networks that block obsyncian.com, Syncian now switches to the ru.obsyncian.com mirror by itself and keeps using it on this device: no more login codes that never connect, and no server address to type in. A server address you set yourself is left as it is.",
+    ].join("\n"),
+  },
+  {
     version: "1.0.45",
     notes: [
       "### 📦 node_modules folders stay out of sync",
