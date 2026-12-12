@@ -215,11 +215,16 @@ export type BatchItemError = { error: { code: string; message: string } };
 // error. Nothing about the file or the vault is wrong; the same request will
 // work once the device is back online, so callers treat it as "not yet"
 // rather than as a failure. (Chromium reports these as net::ERR_* messages,
-// Node and other runtimes with their own wording.)
+// Node and other runtimes with their own wording; on Android, requestUrl
+// surfaces okhttp's Java exceptions — "Request Failed. NoRouteToHostException
+// Host unreachable" — and on iOS, NSURLError descriptions.)
 const CONNECTION_LOSS = new RegExp([
   "net::ERR_(NETWORK_IO_SUSPENDED|INTERNET_DISCONNECTED|NETWORK_CHANGED|CONNECTION_(RESET|CLOSED|ABORTED|REFUSED|TIMED_OUT|FAILED)",
   "|NAME_NOT_RESOLVED|NAME_RESOLUTION_FAILED|ADDRESS_UNREACHABLE|TIMED_OUT|PROXY_CONNECTION_FAILED|SOCKET_NOT_CONNECTED|EMPTY_RESPONSE)",
   "|Failed to fetch|NetworkError|Network request failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ENETUNREACH|socket hang up",
+  "|NoRouteToHostException|UnknownHostException|ConnectException|SocketTimeoutException|SocketException|unexpected end of stream",
+  "|Software caused connection abort",
+  "|network connection was lost|Internet connection appears to be offline|hostname could not be found|The request timed out",
 ].join(""), "i");
 
 export function isConnectionLoss(e: unknown): boolean {

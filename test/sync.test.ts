@@ -1836,6 +1836,17 @@ describe("a lost connection", () => {
     for (const msg of ["net::ERR_NETWORK_IO_SUSPENDED", "net::ERR_INTERNET_DISCONNECTED", "net::ERR_CONNECTION_RESET", "Failed to fetch", "getaddrinfo ENOTFOUND obsyncian.com"]) {
       expect(isConnectionLoss(new Error(msg))).toBe(true);
     }
+    // Android (okhttp) and iOS wording, as mobile requestUrl reports it.
+    for (const msg of [
+      "Request Failed. NoRouteToHostException Host unreachable",
+      "Request Failed. IOException unexpected end of stream on com.android.okhttp.Address@3a9a8b85",
+      "Request Failed. UnknownHostException Unable to resolve host \"obsyncian.com\"",
+      "Request Failed. SocketTimeoutException timeout",
+      "The network connection was lost.",
+      "The Internet connection appears to be offline.",
+    ]) {
+      expect(isConnectionLoss(new Error(msg))).toBe(true);
+    }
     expect(isConnectionLoss(new ApiError(0, "timeout", "No response after 10s"))).toBe(true);
     expect(isConnectionLoss(new ApiError(500, "http_error", "HTTP 500"))).toBe(false);
     expect(isConnectionLoss(new ApiError(403, "blob_get_failed", "Blob download failed: HTTP 403"))).toBe(false);

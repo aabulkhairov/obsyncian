@@ -10,6 +10,13 @@ export interface ReleaseNote {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.47",
+    notes: [
+      "### 📶 Calmer on shaky mobile connections",
+      "When the connection drops mid-sync on a phone or tablet, Syncian now treats it as “offline for a moment”, not as a failed sync: no error, and everything left over goes up on the next sync once you're back online.",
+    ].join("\n"),
+  },
+  {
     version: "1.0.46",
     notes: [
       "### 🌐 Connects even where obsyncian.com is blocked",
