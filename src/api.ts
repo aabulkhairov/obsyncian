@@ -273,6 +273,11 @@ export class ApiClient {
     private onMirror: (url: string) => void = () => {}
   ) {}
 
+  // The one anonymous "installed" ping (see ObsyncPlugin#reportInstallOnce).
+  reportInstall(payload: { install_id: string; version: string; platform: "desktop" | "mobile"; lang: string }): Promise<void> {
+    return this.req("POST", "/v1/installs", payload, false, 5_000);
+  }
+
   config(): Promise<{ telegram_bot: string | null; telegram_login: boolean }> {
     return this.req("GET", "/v1/config", undefined, false);
   }

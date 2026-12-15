@@ -76,6 +76,7 @@ export default class ObsyncPlugin extends Plugin {
         new Notice(`Syncian: obsyncian.com isn't reachable from this network, so this device now uses ${url}.`);
       }
     );
+    void this.reportInstallOnce();
     const configDir = this.app.vault.configDir;
     const pluginDir = this.manifest.dir ?? `${configDir}/plugins/${this.manifest.id}`;
     this.baseStore = new AdapterBaseStore(this.app.vault.adapter, `${pluginDir}/base`);
@@ -530,6 +531,28 @@ export default class ObsyncPlugin extends Plugin {
   // never throws — a failure to report an error must never itself become
   // an error. Only technical detail goes over the wire (error text, plugin
   // version, coarse OS), never note content or file names.
+  // Tells the server once that the plugin was installed on this device and
+  // vault, before anyone logs in: the only way to see whether people who got
+  // a login code and never logged in installed the plugin at all. Anonymous:
+  // the install id (which also ends this device's name once it logs in), the
+  // version, desktop or mobile, and Obsidian's language. Skipped for anyone
+  // already logged in, and tried again on the next start if it didn't go out.
+  private async reportInstallOnce(): Promise<void> {
+    const key = "syncian-install-reported";
+    if (this.settings.apiToken || this.app.loadLocalStorage(key)) return;
+    try {
+      await this.api.reportInstall({
+        install_id: installIdOf(this.app),
+        version: this.manifest.version,
+        platform: Platform.isMobile ? "mobile" : "desktop",
+        lang: window.localStorage.getItem("language") || "en",
+      });
+      this.app.saveLocalStorage(key, "1");
+    } catch {
+      // Offline or blocked: the next start tries again.
+    }
+  }
+
   reportError(context: string, message: string) {
     if (!this.settings.reportErrors || !this.connected) return;
     this.api
