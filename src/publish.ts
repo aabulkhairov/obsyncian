@@ -18,7 +18,7 @@
 // sync codec is never involved, so an encrypted vault publishes the plaintext
 // of exactly the notes that were picked, and nothing ciphertext-shaped can end
 // up on a public page.
-import { BoardMarker, MermaidMarker, boardScene, boardText, dataUrlBytes, diagramFence, isBoardPath, mermaidSources, mermaidType, parseBoard, replaceMermaid, standaloneSvg } from "./publishdiagrams";
+import { BoardMarker, MermaidMarker, boardScene, boardText, dataUrlBytes, diagramFence, isBoardPath, mermaidSources, mermaidType, parseBoard, replaceMermaid, standaloneSvg, withReaderLineColors } from "./publishdiagrams";
 import { ApiError, isConnectionLoss, type ApiClient, type PublishObjectInput, type PublishPageInput, type PublishSiteInfo } from "./api";
 import { isExcluded, pool } from "./sync";
 import { formatBytes, sha256Hex } from "./util";
@@ -700,8 +700,8 @@ export async function buildManifest(source: PublishSource, sel: PublishSelection
     const codes = [...new Set([...bodies.values()].flatMap(mermaidSources))];
     for (const code of codes) {
       const svgs = await source.renderMermaid(code).catch(() => null);
-      const light = svgs && standaloneSvg(svgs.light);
-      const dark = svgs && standaloneSvg(svgs.dark);
+      const light = svgs && standaloneSvg(withReaderLineColors(svgs.light, "light"));
+      const dark = svgs && standaloneSvg(withReaderLineColors(svgs.dark, "dark"));
       if (!light || !dark) continue;
       const encode = (svg: string) => new TextEncoder().encode(svg).buffer as ArrayBuffer;
       const object = { content_type: "image/svg+xml", kind: "block" as const, width: light.width, height: light.height };

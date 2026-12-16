@@ -101,10 +101,13 @@ export function standaloneSvg(svg: string): { svg: string; width: number; height
 // applied per diagram. Not via mermaid.initialize(): Obsidian's Mermaid
 // instance is shared with its own editor. Labels as SVG text, not HTML: an
 // SVG shown through <img> can't be relied on to lay out HTML inside it.
+const PALETTES = {
+  light: { bg: "#ffffff", ink: "#16161b", body: "#32333a", muted: "#6c6d76", line: "#e2e2e8", accent: "#6542e0", soft: "#efeafe", code: "#f3f3f7" },
+  dark: { bg: "#141418", ink: "#ededf2", body: "#c8c8d1", muted: "#8d8e97", line: "#26262d", accent: "#a38bff", soft: "#241f38", code: "#1b1b21" },
+};
+
 export function mermaidConfig(theme: "light" | "dark"): Record<string, unknown> {
-  const p = theme === "light"
-    ? { bg: "#ffffff", ink: "#16161b", body: "#32333a", muted: "#6c6d76", line: "#e2e2e8", accent: "#6542e0", soft: "#efeafe", code: "#f3f3f7" }
-    : { bg: "#141418", ink: "#ededf2", body: "#c8c8d1", muted: "#8d8e97", line: "#26262d", accent: "#a38bff", soft: "#241f38", code: "#1b1b21" };
+  const p = PALETTES[theme];
   return {
     theme: "base",
     // Both spellings: newer Mermaid reads the top-level one, older the
@@ -121,6 +124,31 @@ export function mermaidConfig(theme: "light" | "dark"): Record<string, unknown> 
       labelBackground: p.code, clusterBkg: p.bg, clusterBorder: p.line, titleColor: p.ink,
     },
   };
+}
+
+// Lines, arrowheads and edge labels in the reader's palette, whatever config
+// Mermaid ended up drawing with. Obsidian's own Mermaid setup can win over
+// ours, and its light-mode lines (near black) vanish on the dark site. Added
+// as a stylesheet inside the SVG, scoped to its id; lines the author coloured
+// themselves (linkStyle) keep their colour.
+export function withReaderLineColors(svg: string, theme: "light" | "dark"): string {
+  const open = /<svg\b[^>]*>/i.exec(svg);
+  const close = svg.lastIndexOf("</svg>");
+  if (!open || close < 0) return svg;
+  const id = /\sid="([A-Za-z][\w-]*)"/.exec(open[0])?.[1];
+  const scope = id ? `#${id}` : "svg";
+  const p = PALETTES[theme];
+  const all = (selectors: string[]) => selectors.map((s) => `${scope} ${s}`).join(", ");
+  const css =
+    `${all([".flowchart-link:not([style*='stroke:'])", ".edgePath .path:not([style*='stroke:'])", "path.relation", ".messageLine0", ".messageLine1", ".transition"])}` +
+    ` { stroke: ${p.muted} !important; }` +
+    `${all([".arrowheadPath", ".arrowMarkerPath", "marker.flowchart-v2 path", "#arrowhead path"])}` +
+    ` { fill: ${p.muted} !important; stroke: ${p.muted} !important; }` +
+    `${all([".edgeLabels rect", ".edgeLabel rect", ".labelBkg"])} { fill: ${p.code} !important; }` +
+    `${all([".edgeLabel text", ".edgeLabel tspan"])} { fill: ${p.body} !important; }` +
+    // HTML labels, where the author's Mermaid draws them that way.
+    `${all([".edgeLabel p", ".edgeLabel span", ".edgeLabel div"])} { background-color: ${p.code} !important; color: ${p.body} !important; }`;
+  return svg.slice(0, close) + `<style>${css}</style>` + svg.slice(close);
 }
 
 // The block's source with that config attached, as front matter — the form

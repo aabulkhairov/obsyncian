@@ -2,7 +2,7 @@ import LZString from "lz-string";
 import { describe, expect, it } from "vitest";
 import {
   boardScene, dataUrlBytes, diagramFence, mermaidWithTheme, mermaidSources, mermaidType, parseBoard,
-  publishableElements, replaceMermaid, standaloneSvg, type MermaidMarker, mermaidRenderId } from "../src/publishdiagrams";
+  publishableElements, replaceMermaid, standaloneSvg, withReaderLineColors, type MermaidMarker, mermaidRenderId } from "../src/publishdiagrams";
 
 const FLOW = "flowchart LR\n  A[Лид] --> B{Ответил?}";
 
@@ -50,6 +50,16 @@ describe("mermaid blocks", () => {
     expect(out.svg).toBe('<svg xmlns="http://www.w3.org/2000/svg" font-family="system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" id="m1" viewBox="-8 -8 640.5 220.25" role="graphics-document" width="641" height="221"><g/></svg>');
     expect(standaloneSvg('<svg font-family="serif" viewBox="0 0 10 10"/>')!.svg).not.toContain("system-ui");
     expect(standaloneSvg("<div/>")).toBeNull();
+  });
+
+  it("colours lines and edge labels in the reader's palette, whatever Mermaid drew them with", () => {
+    const raw = '<svg id="obsyncian-publish-dark-x1" viewBox="0 0 10 10"><style>#obsyncian-publish-dark-x1 .flowchart-link{stroke:#333333;}</style><g/></svg>';
+    const out = withReaderLineColors(raw, "dark");
+    expect(out.startsWith(raw.slice(0, raw.length - "</svg>".length))).toBe(true);
+    expect(out).toMatch(/<style>[^<]*#obsyncian-publish-dark-x1 \.flowchart-link:not\(\[style\*='stroke:'\]\)[^<]*stroke: #8d8e97 !important;[^<]*<\/style><\/svg>$/);
+    expect(out).toContain("#obsyncian-publish-dark-x1 .edgeLabels rect");
+    expect(withReaderLineColors(raw, "light")).toContain("stroke: #6c6d76 !important");
+    expect(withReaderLineColors("<div/>", "dark")).toBe("<div/>");
   });
 });
 
