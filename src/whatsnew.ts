@@ -10,6 +10,13 @@ export interface ReleaseNote {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.49",
+    notes: [
+      "### 🌙 Mermaid diagrams readable on dark sites",
+      "On a published site's dark theme, a Mermaid diagram's lines, arrows and edge labels now come out light enough to see. Republish your site to redraw the diagrams already on it.",
+    ].join("\n"),
+  },
+  {
     version: "1.0.47",
     notes: [
       "### 📶 Calmer on shaky mobile connections",
