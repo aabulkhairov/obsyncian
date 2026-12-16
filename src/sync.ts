@@ -17,6 +17,11 @@ export interface IndexEntry {
   // been told yet: `path` is where it is now, `serverPath` where the server
   // still thinks it is. Cleared by the rename commit.
   serverPath?: string;
+  // The server's path, when this device holds the same file under different
+  // letter case ("Photo/a.md" there, "photo/a.md" here) on storage that treats
+  // the two as one. `path` stays the local spelling; commits keep the server's,
+  // so the devices don't rename each other back and forth.
+  serverSpelling?: string;
   // The server told us (path_taken) that another file owns this entry's path,
   // and that other file is in our index too — two ids for one path, left over
   // from before the server enforced one. This one stops being pushed to.
@@ -132,6 +137,9 @@ export interface SyncReport {
   // characters Obsidian forbids (created outside Obsidian on the source
   // device). Skipped up front — no download, no per-cycle error spam.
   unwritablePaths: string[];
+  // Server files this device can't hold because another synced file has the
+  // same name in different letter case.
+  caseClashes: string[];
   // Indexed files missing from this device that were NOT deleted on the
   // server because there are suspiciously many of them — see the guard in
   // push(). 0 when nothing is held.
@@ -291,6 +299,10 @@ export async function pool<T>(items: T[], limit: number, work: (item: T) => Prom
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
 }
 
+// Spellings that storage ignoring letter case (Windows, Android, a default
+// Mac) holds as one file.
+const foldCase = (path: string) => path.normalize("NFC").toLowerCase();
+
 // Thrown by applyRemoteChange when a change couldn't be applied for a reason
 // that's already been reported (or needs no report) — park and retry it.
 class RetryLater extends Error {}
@@ -447,7 +459,7 @@ export class SyncEngine {
   async sync(): Promise<SyncReport | null> {
     if (this.running) return null;
     this.running = true;
-    const report: SyncReport = { pulled: 0, pushed: 0, deletedLocal: 0, deletedRemote: 0, conflicts: 0, merged: 0, renamed: 0, errors: [], reportable: [], deferred: [], unwritablePaths: [], quotaBlocked: false, paymentRequired: false, vaultGone: false, heldDeletions: 0, interrupted: 0, offline: false, signedOut: false, vaultFrozen: false, vaultReplaced: null };
+    const report: SyncReport = { pulled: 0, pushed: 0, deletedLocal: 0, deletedRemote: 0, conflicts: 0, merged: 0, renamed: 0, errors: [], reportable: [], deferred: [], unwritablePaths: [], caseClashes: [], quotaBlocked: false, paymentRequired: false, vaultGone: false, heldDeletions: 0, interrupted: 0, offline: false, signedOut: false, vaultFrozen: false, vaultReplaced: null };
     this.interruptedIds.clear();
     const decision = this.heldDecision;
     this.heldDecision = null;
@@ -644,7 +656,9 @@ export class SyncEngine {
       if (!(e instanceof RetryLater)) {
         let path: string | undefined;
         try { path = normalizePath(await this.codec.decodePath(change.encrypted_path)); } catch { path = undefined; }
-        recordError(report, `pull ${change.file_id}: ${e}`, path);
+        // The name is for the person at this device; recordError strips it
+        // from what is reported to us.
+        recordError(report, `pull ${change.file_id}: ${e}${path ? ` (${path})` : ""}`, path);
       }
       const pending = (this.state.pending ??= {});
       const prev = pending[change.file_id];
@@ -689,8 +703,9 @@ export class SyncEngine {
         const at = candidates.findIndex(([, entry]) => entry.localHash === hash);
         if (at < 0) continue;
         const [[id, entry]] = candidates.splice(at, 1);
-        const serverPath = entry.serverPath ?? entry.path;
-        const moved: IndexEntry = { ...entry, path: file.path, mtime, size, serverPath };
+        const serverPath = entry.serverPath ?? entry.serverSpelling ?? entry.path;
+        const { serverSpelling: _old, ...kept } = entry;
+        const moved: IndexEntry = { ...kept, path: file.path, mtime, size, serverPath };
         if (serverPath === file.path) delete moved.serverPath; // moved back before we ever told anyone
         this.updateEntry(id, moved);
         indexed.add(file.path);
@@ -736,7 +751,7 @@ export class SyncEngine {
       pending[fileId] = {
         change: {
           file_id: fileId,
-          encrypted_path: await this.codec.encodePath(entry.path),
+          encrypted_path: await this.codec.encodePath(entry.serverSpelling ?? entry.path),
           size: 0, version: entry.version, revision: 0,
           ciphertext_hash: entry.remoteHash, deleted: false,
         },
@@ -859,7 +874,10 @@ export class SyncEngine {
     // still has it where we left it, our rename stands and this change
     // applies at the new path; if the remote moved it as well, theirs wins.
     let standing: string | undefined;
-    if (entry?.serverPath !== undefined) {
+    const serverPath = path;
+    if (entry?.serverSpelling === serverPath) {
+      path = entry.path;
+    } else if (entry?.serverPath !== undefined) {
       if (path === entry.serverPath) {
         standing = entry.serverPath;
         path = entry.path;
@@ -870,11 +888,51 @@ export class SyncEngine {
         this.standingRenames.delete(entry.path);
       }
     }
+    // Already here under another spelling: apply to that file.
+    if (path === serverPath && !this.configStore.owns(path) && !isExcluded(path, this.cb.excludes())) {
+      const local = await this.localSpelling(path);
+      // Our own entry at that spelling means the other device changed the
+      // case of the name: an ordinary rename.
+      if (local !== path && entry?.path !== local) {
+        if (Object.entries(this.state.files).some(([id, e]) => id !== change.file_id && e.path === local)) {
+          if (!report.caseClashes.includes(path)) report.caseClashes.push(path);
+          throw new RetryLater();
+        }
+        path = local;
+      }
+    }
     await this.applyRemoteContent(change, entry, path, report, blobs);
     // Every branch above rewrites the entry from scratch; the rename is still
     // un-pushed, so put the marker back.
     const after = this.state.files[change.file_id];
     if (standing !== undefined && after && after.path === path) after.serverPath = standing;
+    if (after && after.path === path) {
+      if (path !== serverPath && standing === undefined) after.serverSpelling = serverPath;
+      else delete after.serverSpelling;
+    }
+  }
+
+  // Where `path` actually lives on this device: itself, unless the storage
+  // already has that file or one of its folders under different letter case.
+  private async localSpelling(path: string): Promise<string> {
+    if (this.app.vault.getAbstractFileByPath(path)) return path;
+    const parts = path.split("/");
+    let resolved = "";
+    for (let i = 0; i < parts.length; i++) {
+      const candidate = resolved ? `${resolved}/${parts[i]}` : parts[i];
+      if (!this.app.vault.getAbstractFileByPath(candidate)) {
+        // Nothing on disk by that name, in any case: the rest is new too.
+        if (!(await this.app.vault.adapter.exists(candidate).catch(() => false))) {
+          return [candidate, ...parts.slice(i + 1)].join("/");
+        }
+        const wanted = foldCase(candidate);
+        const twin = this.app.vault.getAllLoadedFiles().find((f) => foldCase(f.path) === wanted);
+        resolved = twin ? twin.path : candidate;
+        continue;
+      }
+      resolved = candidate;
+    }
+    return resolved;
   }
 
   // A name Obsidian won't create can't be written on this device — unless the
@@ -1293,10 +1351,18 @@ export class SyncEngine {
       if (!seen.has(path)) this.blocked.delete(path);
     }
 
+    // A file the server has and we haven't managed to apply yet: uploading
+    // ours under another spelling would make a second copy of it.
+    const waiting = new Set<string>();
+    for (const { change } of Object.values(this.state.pending ?? {})) {
+      if (change.deleted) continue;
+      try { waiting.add(foldCase(normalizePath(await this.codec.decodePath(change.encrypted_path)))); } catch { /* unreadable */ }
+    }
     const run: PushRun = { report, jobs: [], bytes: 0, halted: false };
     let processed = 0;
     for (const file of localFiles) {
       if (run.halted) break;
+      if (!byPath.has(file.path) && waiting.has(foldCase(file.path))) continue;
       try {
         // Snapshot the stat BEFORE reading. Obsidian updates TFile.stat in
         // place, so reading it after the upload would pair a newer mtime with
@@ -1453,8 +1519,8 @@ export class SyncEngine {
           payload: {
             file_id: item.job.fileId,
             base_version: item.job.entry?.version ?? 0,
-            encrypted_path: await this.codec.encodePath(item.job.path),
-            path_token: await this.codec.pathToken(item.job.path),
+            encrypted_path: await this.codec.encodePath(item.job.entry?.serverSpelling ?? item.job.path),
+            path_token: await this.codec.pathToken(item.job.entry?.serverSpelling ?? item.job.path),
             size: item.data.byteLength,
             ciphertext_hash: item.hash,
             blob_key: item.blob_key,
@@ -1508,6 +1574,7 @@ export class SyncEngine {
         path: job.path, version: result.ok.version,
         localHash: job.localHash, remoteHash: payload.ciphertext_hash ?? null,
         mtime: job.mtime, size: job.size,
+        ...(job.entry?.serverSpelling ? { serverSpelling: job.entry.serverSpelling } : {}),
       });
       if (job.config) await this.saveConfigBase(job.fileId, job.path, job.bytes);
       else await this.saveBase(job.fileId, job.path, job.bytes);

@@ -152,7 +152,7 @@ export class ObsyncStatusView extends ItemView {
     if (report.interrupted) parts.push(`${report.interrupted} file(s) will finish when the connection is back`);
     if (report.deferred.length) parts.push(`${report.deferred.length} waiting for the next sync (changed on another device too)`);
     if (report.conflicts) parts.push(`⚠ ${report.conflicts} conflict(s)`);
-    if (!parts.length && !report.errors.length && !report.heldDeletions) parts.push("everything already in sync");
+    if (!parts.length && !report.errors.length && !report.heldDeletions && !report.caseClashes.length) parts.push("everything already in sync");
     for (const part of parts) section.createDiv({ cls: "obsync-report-line", text: part });
 
     if (report.heldDeletions) {
@@ -181,6 +181,20 @@ export class ObsyncStatusView extends ItemView {
       }
       if (report.unwritablePaths.length > 5) {
         box.createDiv({ cls: "obsync-error-line obsync-muted", text: `…and ${report.unwritablePaths.length - 5} more` });
+      }
+    }
+
+    if (report.caseClashes.length) {
+      const box = section.createDiv({ cls: "obsync-errors" });
+      box.createDiv({
+        cls: "obsync-errors-title",
+        text: `${report.caseClashes.length} file(s) exist twice, differing only in capital letters. This device can hold just one of each pair — keep one and delete or rename the other on the device where both are:`,
+      });
+      for (const path of report.caseClashes.slice(0, 5)) {
+        box.createDiv({ cls: "obsync-error-line", text: path });
+      }
+      if (report.caseClashes.length > 5) {
+        box.createDiv({ cls: "obsync-error-line obsync-muted", text: `…and ${report.caseClashes.length - 5} more` });
       }
     }
 

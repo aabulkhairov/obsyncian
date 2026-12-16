@@ -10,6 +10,15 @@ export interface ReleaseNote {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.50",
+    notes: [
+      "### 🔠 No more “File already exists” over capital letters",
+      "Windows, Android and Mac treat `Photo/note.md` and `photo/note.md` as one file. When your devices spell a name differently, Syncian now keeps them in step instead of failing and uploading a second copy. If two copies are already in the cloud, the sidebar names them so you can keep one.",
+      "### 🔎 Errors say which file",
+      "A file that fails to download is now named in the sidebar. The name stays on your device: it is removed from error reports.",
+    ].join("\n"),
+  },
+  {
     version: "1.0.49",
     notes: [
       "### 🌙 Mermaid diagrams readable on dark sites",

@@ -104,7 +104,10 @@ export class FakeVault {
   folders = new Set<string>();
   // On disk but not in Obsidian's index (getFiles doesn't list them).
   unindexed = new Set<string>();
-  adapter = { exists: async (path: string) => this.files.has(path) || this.unindexed.has(path) || this.folders.has(path) };
+  // Windows and Android storage (and macOS by default): "a.md" and "A.md" are
+  // one file on disk, while Obsidian's index only answers to the exact spelling.
+  caseInsensitive = false;
+  adapter = { exists: async (path: string) => this.onDisk(path) };
   private handles = new Map<string, TFile>();
 
   getAbstractFileByPath(path: string): TFile | TFolder | null {
@@ -122,6 +125,12 @@ export class FakeVault {
     return null;
   }
 
+  getAllLoadedFiles(): (TFile | TFolder)[] {
+    const dirs = new Set(this.folders);
+    for (const p of this.files.keys()) p.split("/").slice(0, -1).forEach((_, i, all) => dirs.add(all.slice(0, i + 1).join("/")));
+    return [...this.getFiles(), ...[...dirs].map((d) => new TFolder(d))];
+  }
+
   getFiles(): TFile[] {
     return [...this.files.keys()].map((p) => this.getAbstractFileByPath(p) as TFile);
   }
@@ -134,6 +143,7 @@ export class FakeVault {
 
   async createBinary(path: string, data: ArrayBuffer): Promise<TFile> {
     if (this.files.has(path)) throw new Error(`createBinary: ${path} already exists`);
+    if (this.caseInsensitive && this.onDisk(path)) throw new Error("File already exists.");
     // Like the real thing: creating is where the name is validated.
     if (/[\\:*?"<>|]/.test(path)) throw new Error(`createBinary: file name cannot contain * " \\ / < > : | ?`);
     this.files.set(path, { bytes: new Uint8Array(data.slice(0)), mtime: tick() });
@@ -150,7 +160,15 @@ export class FakeVault {
     this.handles.delete(file.path);
   }
 
+  private onDisk(path: string): boolean {
+    const fold = (p: string) => (this.caseInsensitive ? p.toLowerCase() : p);
+    const wanted = fold(path);
+    const dirs = [...this.files.keys()].flatMap((p) => p.split("/").slice(0, -1).map((_, i, all) => all.slice(0, i + 1).join("/")));
+    return [...this.files.keys(), ...this.unindexed, ...this.folders, ...dirs].some((p) => fold(p) === wanted);
+  }
+
   async createFolder(path: string): Promise<void> {
+    if (this.caseInsensitive && this.onDisk(path)) throw new Error("Folder already exists.");
     this.folders.add(path);
   }
 
