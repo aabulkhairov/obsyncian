@@ -3,9 +3,10 @@ import { ApiClient, ApiError } from "./api";
 import { AdapterBaseStore } from "./basestore";
 import { AdapterConfigStore } from "./configstore";
 import { Codec, PlainCodec } from "./codec";
-import { CryptoCodec, unlock } from "./crypto";
+import { CryptoCodec, WrongPassphraseError, unlock } from "./crypto";
 import { DEFAULT_SETTINGS, ObsyncSettings, ObsyncSettingTab, SECOND_SYNC_TEXT, SECOND_SYNC_TITLE, clampSyncInterval, installIdOf, stateWrittenElsewhere, syncExcludes } from "./settings";
 import { redactPaths } from "./util";
+import { PassphraseGate } from "./passphrase";
 import { ChangeSignal, LocalChanges } from "./signal";
 import { hostOf, noteConnectivity } from "./connectivity";
 import { SyncEngine, SyncReport, SyncState, adoptVaultState, emptySyncState } from "./sync";
@@ -33,6 +34,13 @@ const PENDING_BACKOFF_MAX_MS = 60_000;
 const WAKE_SYNC_AFTER_MS = 60_000;
 const PLAN_CHECK_EVERY_MS = 15 * 60_000;
 const LAST_SYNC_SAVE_EVERY_MS = 10 * 60_000;
+
+// Thrown when the vault is encrypted and no passphrase is stored on this device.
+class PassphraseMissingError extends Error {
+  constructor() {
+    super("This vault is encrypted — enter its passphrase in Settings → Syncian.");
+  }
+}
 
 export default class ObsyncPlugin extends Plugin {
   settings!: ObsyncSettings;
@@ -254,7 +262,12 @@ export default class ObsyncPlugin extends Plugin {
 
   invalidateCodec() {
     this.codecCache = null;
+    this.passphraseGate.reset();
   }
+
+  // A passphrase the vault turned down (or none at all): shown, not retried
+  // and not reported on every cycle.
+  passphraseGate = new PassphraseGate();
 
   // Plain vaults sync as-is; encrypted vaults (key_check set on the server)
   // require the passphrase to derive the key — otherwise the sync aborts.
@@ -264,7 +277,7 @@ export default class ObsyncPlugin extends Plugin {
       this.codecCache = new PlainCodec();
     } else {
       if (!this.settings.passphrase) {
-        throw new Error("This vault is encrypted — enter its passphrase in Settings → Syncian.");
+        throw new PassphraseMissingError();
       }
       const key = await unlock(this.settings.passphrase, this.settings.vaultKeyCheck);
       this.codecCache = new CryptoCodec(key);
@@ -286,6 +299,10 @@ export default class ObsyncPlugin extends Plugin {
     // by a sync started from outside.
     if (this.settings.encryption) {
       if (!quiet) new Notice("Syncian: this vault is being encrypted — see Settings → Syncian.");
+      return;
+    }
+    if (quiet && this.passphraseGate.blocks(this.settings.passphrase ?? "")) {
+      this.setStatus("passphrase needed");
       return;
     }
     if (this.settings.needsPassphrase) {
@@ -408,6 +425,21 @@ export default class ObsyncPlugin extends Plugin {
         );
       }
     } catch (e) {
+      if (e instanceof WrongPassphraseError || e instanceof PassphraseMissingError) {
+        // Not a failure to retry every cycle: the person has to act.
+        const first = !this.passphraseGate.active;
+        this.passphraseGate.reject(this.settings.passphrase ?? "");
+        this.setStatus("passphrase needed");
+        if (!quiet || first) {
+          new Notice(
+            e instanceof WrongPassphraseError
+              ? "Syncian: that passphrase doesn't open this vault. Check it in Settings → Syncian."
+              : "Syncian: this vault is encrypted — enter its passphrase in Settings → Syncian.",
+            10_000
+          );
+        }
+        return;
+      }
       this.pendingSyncErrorStreak++;
       console.error("[obsync] sync failed:", e);
       this.lastReport = { pulled: 0, pushed: 0, deletedLocal: 0, deletedRemote: 0, conflicts: 0, merged: 0, renamed: 0, errors: [String(e)], reportable: [String(e)], deferred: [], unwritablePaths: [], caseClashes: [], quotaBlocked: false, paymentRequired: false, vaultGone: false, heldDeletions: 0, interrupted: 0, offline: false, signedOut: false, vaultFrozen: false, vaultReplaced: null };

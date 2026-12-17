@@ -90,6 +90,14 @@ export class ObsyncStatusView extends ItemView {
         text: "This vault is now end-to-end encrypted. Enter its passphrase in Settings → Syncian to keep syncing.",
       });
     }
+    if (this.plugin.passphraseGate.active && !busy) {
+      const banner = el.createDiv({ cls: "obsync-errors" });
+      banner.createDiv({ cls: "obsync-errors-title", text: "Passphrase needed" });
+      banner.createDiv({
+        cls: "obsync-error-line",
+        text: "This vault's passphrase is missing or doesn't match. Enter it in Settings → Syncian; syncing resumes once it does.",
+      });
+    }
     if (s.encryption) {
       const job = s.encryption;
       const banner = el.createDiv({ cls: "obsync-errors" });

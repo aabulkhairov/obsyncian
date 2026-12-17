@@ -10,6 +10,15 @@ export interface ReleaseNote {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.52",
+    notes: [
+      "### 🛡️ Sturdier downloads",
+      "A file that reaches you damaged or swapped on the way (a Wi-Fi sign-in page, a filter) is no longer written into your note: Syncian notices and fetches it again. One unreadable record on the server no longer holds up the rest of your sync.",
+      "### 🔑 Wrong passphrase, one notice",
+      "If a vault's passphrase is missing or wrong, Syncian now says so once and waits, instead of retrying and reporting on every sync. Fix it in Settings → Syncian and syncing resumes.",
+    ].join("\n"),
+  },
+  {
     version: "1.0.51",
     notes: [
       "### 🔠 Capital letters on Android, part two",

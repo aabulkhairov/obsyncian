@@ -784,7 +784,11 @@ export class SyncEngine {
     // AES operation; downloading a blob is real bandwidth.
     const need: ChangeRecord[] = [];
     for (const c of candidates) {
-      const path = await this.codec.decodePath(c.encrypted_path);
+      // One record whose path can't be read (damaged, or made under another
+      // key) must not stop the rest of the sync, pushing included: skip its
+      // download. Applying it then fails and parks it with the usual backoff.
+      let path: string;
+      try { path = await this.codec.decodePath(c.encrypted_path); } catch { continue; }
       // Config files when the toggle is off: never applied, so don't spend
       // bandwidth fetching their blobs (the change is skipped and the cursor
       // advances regardless).
@@ -805,6 +809,7 @@ export class SyncEngine {
     }
 
     const sizes = new Map(need.map((c) => [c.file_id, c.size]));
+    const hashes = new Map(need.map((c) => [c.file_id, c.ciphertext_hash]));
     const queue = [...urls.entries()];
     const worker = async () => {
       let item: [string, string] | undefined;
@@ -818,7 +823,17 @@ export class SyncEngine {
           continue;
         }
         try {
-          blobs.set(fileId, await this.api.getBlob(url, sizes.get(fileId)));
+          const bytes = await this.api.getBlob(url, sizes.get(fileId));
+          // What arrived must be what was uploaded. A proxy, captive portal
+          // or filter answering 200 with a page of its own would otherwise be
+          // written into the note (encrypted vaults catch it when decrypting,
+          // plain ones did not).
+          const expected = hashes.get(fileId);
+          if (expected && (await sha256Hex(bytes)) !== expected) {
+            recordError(report, `download ${fileId}: the file arrived damaged or replaced on the way (checksum differs); trying again later`);
+            continue;
+          }
+          blobs.set(fileId, bytes);
         } catch (e) {
           if (isConnectionLoss(e)) {
             offline = true;
