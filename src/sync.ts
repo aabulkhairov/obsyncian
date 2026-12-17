@@ -889,19 +889,21 @@ export class SyncEngine {
       }
     }
     // Already here under another spelling: apply to that file.
-    if (path === serverPath && !this.configStore.owns(path) && !isExcluded(path, this.cb.excludes())) {
-      const local = await this.localSpelling(path);
-      // Our own entry at that spelling means the other device changed the
-      // case of the name: an ordinary rename.
-      if (local !== path && entry?.path !== local) {
-        if (Object.entries(this.state.files).some(([id, e]) => id !== change.file_id && e.path === local)) {
-          if (!report.caseClashes.includes(path)) report.caseClashes.push(path);
-          throw new RetryLater();
-        }
-        path = local;
-      }
+    const spellable = path === serverPath && !this.configStore.owns(path) && !isExcluded(path, this.cb.excludes());
+    if (spellable) path = this.pickSpelling(change.file_id, entry, path, await this.localSpelling(path), report);
+    try {
+      await this.applyRemoteContent(change, entry, path, report, blobs);
+    } catch (e) {
+      // The storage said nothing is there by this name, yet Obsidian refused
+      // to create it: its index holds the name in other letter case (seen on
+      // Android). Only now trust the index alone, so storage that really
+      // tells the two apart keeps both files.
+      if (!spellable || path !== serverPath || !/already exists/i.test(String(e))) throw e;
+      const twin = await this.localSpelling(path, true);
+      if (twin === path) throw e;
+      path = this.pickSpelling(change.file_id, this.state.files[change.file_id] ?? entry, path, twin, report);
+      await this.applyRemoteContent(change, this.state.files[change.file_id] ?? entry, path, report, blobs);
     }
-    await this.applyRemoteContent(change, entry, path, report, blobs);
     // Every branch above rewrites the entry from scratch; the rename is still
     // un-pushed, so put the marker back.
     const after = this.state.files[change.file_id];
@@ -912,21 +914,34 @@ export class SyncEngine {
     }
   }
 
+  // The path to apply a server change at, given where the file lives here
+  // (`local`). Our own entry at that spelling means the other device changed
+  // the case of the name: an ordinary rename, applied at the server's path.
+  // Another synced file there is a clash, parked and listed.
+  private pickSpelling(fileId: string, entry: IndexEntry | undefined, path: string, local: string, report: SyncReport): string {
+    if (local === path || entry?.path === local) return path;
+    if (Object.entries(this.state.files).some(([id, e]) => id !== fileId && e.path === local)) {
+      if (!report.caseClashes.includes(path)) report.caseClashes.push(path);
+      throw new RetryLater();
+    }
+    return local;
+  }
+
   // Where `path` actually lives on this device: itself, unless the storage
   // already has that file or one of its folders under different letter case.
-  private async localSpelling(path: string): Promise<string> {
+  // `indexOnly` skips asking the storage and goes by Obsidian's index alone.
+  private async localSpelling(path: string, indexOnly = false): Promise<string> {
     if (this.app.vault.getAbstractFileByPath(path)) return path;
     const parts = path.split("/");
     let resolved = "";
     for (let i = 0; i < parts.length; i++) {
       const candidate = resolved ? `${resolved}/${parts[i]}` : parts[i];
       if (!this.app.vault.getAbstractFileByPath(candidate)) {
-        // Nothing on disk by that name, in any case: the rest is new too.
-        if (!(await this.app.vault.adapter.exists(candidate).catch(() => false))) {
-          return [candidate, ...parts.slice(i + 1)].join("/");
-        }
+        const onDisk = indexOnly || await this.app.vault.adapter.exists(candidate).catch(() => false);
         const wanted = foldCase(candidate);
-        const twin = this.app.vault.getAllLoadedFiles().find((f) => foldCase(f.path) === wanted);
+        const twin = onDisk ? this.app.vault.getAllLoadedFiles().find((f) => foldCase(f.path) === wanted) : undefined;
+        // Nothing by that name, in any case: the rest is new too.
+        if (!onDisk || (indexOnly && !twin)) return [candidate, ...parts.slice(i + 1)].join("/");
         resolved = twin ? twin.path : candidate;
         continue;
       }

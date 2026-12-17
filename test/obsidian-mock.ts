@@ -107,6 +107,10 @@ export class FakeVault {
   // Windows and Android storage (and macOS by default): "a.md" and "A.md" are
   // one file on disk, while Obsidian's index only answers to the exact spelling.
   caseInsensitive = false;
+  // Seen on Android: the storage answers exists() by exact name, yet creating
+  // a file whose name differs from an indexed one only in letter case is
+  // still refused with "File already exists.".
+  createFoldsCase = false;
   adapter = { exists: async (path: string) => this.onDisk(path) };
   private handles = new Map<string, TFile>();
 
@@ -144,6 +148,9 @@ export class FakeVault {
   async createBinary(path: string, data: ArrayBuffer): Promise<TFile> {
     if (this.files.has(path)) throw new Error(`createBinary: ${path} already exists`);
     if (this.caseInsensitive && this.onDisk(path)) throw new Error("File already exists.");
+    if (this.createFoldsCase && this.getAllLoadedFiles().some((f) => f.path.toLowerCase() === path.toLowerCase())) {
+      throw new Error("File already exists.");
+    }
     // Like the real thing: creating is where the name is validated.
     if (/[\\:*?"<>|]/.test(path)) throw new Error(`createBinary: file name cannot contain * " \\ / < > : | ?`);
     this.files.set(path, { bytes: new Uint8Array(data.slice(0)), mtime: tick() });

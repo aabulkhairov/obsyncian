@@ -10,6 +10,13 @@ export interface ReleaseNote {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.51",
+    notes: [
+      "### 🔠 Capital letters on Android, part two",
+      "Some Android phones still showed “File already exists” when a file was spelled with different capital letters on another device. Syncian now updates the copy already on the phone instead.",
+    ].join("\n"),
+  },
+  {
     version: "1.0.50",
     notes: [
       "### 🔠 No more “File already exists” over capital letters",
