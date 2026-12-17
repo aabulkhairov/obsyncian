@@ -104,6 +104,9 @@ export class FakeVault {
   folders = new Set<string>();
   // On disk but not in Obsidian's index (getFiles doesn't list them).
   unindexed = new Set<string>();
+  // Real Obsidian: the vault API neither sees nor overwrites files in a hidden
+  // (dot) folder; creating one that is already on disk fails like this.
+  hiddenFilesRefuse = false;
   // Windows and Android storage (and macOS by default): "a.md" and "A.md" are
   // one file on disk, while Obsidian's index only answers to the exact spelling.
   caseInsensitive = false;
@@ -147,6 +150,7 @@ export class FakeVault {
 
   async createBinary(path: string, data: ArrayBuffer): Promise<TFile> {
     if (this.files.has(path)) throw new Error(`createBinary: ${path} already exists`);
+    if (this.hiddenFilesRefuse && path.split("/").some((s) => s.startsWith("."))) throw new Error("File already exists.");
     if (this.caseInsensitive && this.onDisk(path)) throw new Error("File already exists.");
     if (this.createFoldsCase && this.getAllLoadedFiles().some((f) => f.path.toLowerCase() === path.toLowerCase())) {
       throw new Error("File already exists.");

@@ -14,6 +14,11 @@ export interface ConfigStore {
   // Is this path part of the config folder AND not on the exclude list? The
   // sync engine calls this to route reads/writes/deletes for incoming changes.
   owns(path: string): boolean;
+  // A hidden top-level folder that is not this device's own settings folder:
+  // another device keeps its settings elsewhere (Obsidian's "Override config
+  // folder", e.g. ".obsidian_mob" on a phone). Obsidian's vault API cannot
+  // write into it and nothing there is meant for this device.
+  foreignConfig(path: string): boolean;
   list(): Promise<ConfigFile[]>;
   read(path: string): Promise<ArrayBuffer>;
   write(path: string, data: ArrayBuffer): Promise<void>;
@@ -41,6 +46,11 @@ export class AdapterConfigStore implements ConfigStore {
     const p = normalizePath(path);
     if (p !== this.root && !p.startsWith(this.root + "/")) return false;
     return !this.isExcluded(p);
+  }
+
+  foreignConfig(path: string): boolean {
+    const p = normalizePath(path);
+    return p.startsWith(".") && p !== this.root && !p.startsWith(this.root + "/");
   }
 
   private isExcluded(p: string): boolean {

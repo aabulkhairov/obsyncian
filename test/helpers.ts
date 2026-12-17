@@ -28,6 +28,9 @@ export class MemoryConfigStore implements ConfigStore {
   private tick = 1;
   constructor(private root = ".obsidian", private excludes: string[] = []) {}
 
+  foreignConfig(path: string): boolean {
+    return path.startsWith(".") && path !== this.root && !path.startsWith(this.root + "/");
+  }
   owns(path: string): boolean {
     if (path !== this.root && !path.startsWith(this.root + "/")) return false;
     return !this.excludes.some((e) => path === e || path.startsWith(e + "/"));
@@ -65,14 +68,15 @@ export class MemoryConfigStore implements ConfigStore {
 export function makeClient(
   server: FakeApi,
   codec: Codec = new PlainCodec(),
-  onStatus: (text: string) => void = () => {}
+  onStatus: (text: string) => void = () => {},
+  configDir = ".obsidian"
 ) {
   const excluded: string[] = [];
   const app = new FakeApp();
   const base = new MemoryBaseStore();
-  const config = new MemoryConfigStore(".obsidian", [
-    ".obsidian/plugins/obsyncian",
-    ".obsidian/workspace.json",
+  const config = new MemoryConfigStore(configDir, [
+    `${configDir}/plugins/obsyncian`,
+    `${configDir}/workspace.json`,
   ]);
   const flags = { syncConfig: false, conflictMode: "merge" as ConflictMode, saves: 0 };
   const state = emptySyncState();

@@ -10,6 +10,13 @@ export interface ReleaseNote {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.53",
+    notes: [
+      "### 📱 Phone and computer with different settings folders",
+      "If one device keeps its Obsidian settings in a differently named folder (the “Override config folder” option, e.g. `.obsidian_mob` on a phone), the other device no longer fails every sync trying to write it. Those files are simply skipped; your notes and each device's own settings sync as before.",
+    ].join("\n"),
+  },
+  {
     version: "1.0.52",
     notes: [
       "### 🛡️ Sturdier downloads",

@@ -789,6 +789,7 @@ export class SyncEngine {
       // download. Applying it then fails and parks it with the usual backoff.
       let path: string;
       try { path = await this.codec.decodePath(c.encrypted_path); } catch { continue; }
+      if (this.configStore.foreignConfig(normalizePath(path))) continue;
       // Config files when the toggle is off: never applied, so don't spend
       // bandwidth fetching their blobs (the change is skipped and the cursor
       // advances regardless).
@@ -866,6 +867,11 @@ export class SyncEngine {
 
     // Remote paths come from another device — normalize before touching disk.
     let path = normalizePath(await this.codec.decodePath(change.encrypted_path));
+
+    // Another device's settings folder (".obsidian_mob" on a phone that
+    // overrides the config folder). Nothing for this device to do, and the
+    // vault API can't write there: skip it without an error.
+    if (this.configStore.foreignConfig(path)) return;
 
     // Our own upload, committed by the server although we never heard back:
     // record it as synced. Whatever was typed since is an ordinary local
