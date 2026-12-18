@@ -32,9 +32,14 @@ export function urlForLocation(location: ServerLocation, current: string): strin
   return DEFAULT_SERVER_URL;
 }
 
+// How the logged-out screen offers to log in: the bot's code or an emailed one.
+export type LoginMethod = "telegram" | "email";
+
 export interface ObsyncSettings {
   serverUrl: string;
   serverLocation: ServerLocation;
+  // The login tab last chosen on this device; unset picks by whether an email was typed.
+  loginMethod?: LoginMethod;
   email: string;
   identity: string;
   apiToken: string;
@@ -252,6 +257,11 @@ type FetchState<T> = null | { error: string } | T;
 export class ObsyncSettingTab extends PluginSettingTab {
   plugin: ObsyncPlugin;
   private pendingCode = "";
+  private pendingTelegramCode = "";
+  // The login tab picked on this screen, before it is saved.
+  private loginMethod: LoginMethod | null = null;
+  // Whether the folded server section was left open (it re-renders on change).
+  private serverOpen = false;
   private pendingVaultName: string | null = null;
   // No section here *blocks* on the network: display() always paints
   // immediately and a fetch re-renders once it lands, so opening Settings
@@ -288,33 +298,7 @@ export class ObsyncSettingTab extends PluginSettingTab {
     const s = this.plugin.settings;
     containerEl.empty();
 
-    new Setting(containerEl)
-      .setName("Server location")
-      .setDesc(
-        "Where Syncian connects. Automatic switches to the Russia mirror by itself if obsyncian.com can't be reached." +
-        (s.serverLocation === "auto" && s.serverUrl === MIRROR_SERVER_URL ? " Right now it is using the Russia mirror." : "")
-      )
-      .addDropdown((dropdown) => {
-        for (const [value, label] of Object.entries(SERVER_LOCATION_LABELS)) dropdown.addOption(value, label);
-        dropdown.setValue(s.serverLocation).onChange(async (value) => {
-          s.serverLocation = value as ServerLocation;
-          s.serverUrl = urlForLocation(s.serverLocation, s.serverUrl);
-          await this.plugin.saveSettings();
-          this.display();
-        });
-      });
-
-    if (s.serverLocation === "custom") {
-      new Setting(containerEl)
-        .setName("Server URL")
-        .setDesc("The address of your own Obsyncian server.")
-        .addText((text) =>
-          text.setValue(s.serverUrl).onChange(async (value) => {
-            s.serverUrl = value.trim();
-            await this.plugin.saveSettings();
-          })
-        );
-    }
+    if (s.apiToken) this.displayServer(containerEl);
 
     // The vault list belongs to one link attempt on one account: drop it
     // outside the link screen so coming back (another account, an unlink)
@@ -328,6 +312,7 @@ export class ObsyncSettingTab extends PluginSettingTab {
 
     if (!s.apiToken) {
       this.displayLogin(containerEl);
+      this.displayServerFolded(containerEl);
       return;
     }
 
@@ -520,12 +505,50 @@ export class ObsyncSettingTab extends PluginSettingTab {
     this.publish.display(containerEl);
   }
 
+  // Logged out: one switch between the two ways to log in, then two numbered
+  // steps for the chosen one. Only the chosen way's fields are on screen, so a
+  // code can't land in the other way's box, and each code is named for where
+  // it comes from ("Telegram code", "Email code").
   private displayLogin(containerEl: HTMLElement): void {
     const s = this.plugin.settings;
+    const method: LoginMethod = this.loginMethod ?? s.loginMethod ?? (s.email ? "email" : "telegram");
 
-    new Setting(containerEl)
-      .setName("Email")
-      .setDesc("A 6-digit login code will be sent to this address.")
+    containerEl.createEl("p", {
+      cls: "obsync-login-lead",
+      text: "Log in to sync this vault across your devices. Free for 7 days, no card needed.",
+    });
+    const tabs = containerEl.createDiv({ cls: "obsync-login-switch" });
+    for (const [value, label] of [["telegram", "Telegram"], ["email", "Email"]] as const) {
+      const tab = tabs.createEl("button", { text: label, cls: value === method ? "is-active" : "" });
+      tab.setAttr("aria-pressed", String(value === method));
+      tab.addEventListener("click", () => void this.switchLoginMethod(value));
+    }
+    containerEl.createDiv({ cls: "obsync-login-hint setting-item-description", text: "Use the one you signed up with." });
+
+    if (method === "telegram") this.displayTelegramLogin(containerEl);
+    else this.displayEmailLogin(containerEl);
+  }
+
+  private async switchLoginMethod(method: LoginMethod, telegramCode?: string): Promise<void> {
+    this.loginMethod = method;
+    if (telegramCode !== undefined) this.pendingTelegramCode = telegramCode;
+    this.plugin.settings.loginMethod = method;
+    await this.plugin.saveSettings();
+    this.display();
+  }
+
+  // A setting row whose name starts with its step number.
+  private step(containerEl: HTMLElement, n: number, name: string, desc: string): Setting {
+    const setting = new Setting(containerEl).setName(name).setDesc(desc).setClass("obsync-login-step");
+    const num = setting.nameEl.createSpan({ cls: "obsync-step-num", text: String(n) });
+    setting.nameEl.prepend(num);
+    return setting;
+  }
+
+  private displayEmailLogin(containerEl: HTMLElement): void {
+    const s = this.plugin.settings;
+
+    this.step(containerEl, 1, "Your email", "We'll send a 6-digit code to this address.")
       .addText((text) =>
         text.setPlaceholder("you@example.com").setValue(s.email).onChange(async (value) => {
           s.email = value.trim();
@@ -533,7 +556,11 @@ export class ObsyncSettingTab extends PluginSettingTab {
         })
       )
       .addButton((btn) =>
-        btn.setButtonText("Send code").setCta().onClick(async () => {
+        btn.setButtonText("Email me a code").onClick(async () => {
+          if (!s.email) {
+            new Notice("Syncian: type your email first.");
+            return;
+          }
           try {
             await this.plugin.api.requestCode(s.email);
             new Notice("Syncian: code sent — check your inbox.");
@@ -543,17 +570,21 @@ export class ObsyncSettingTab extends PluginSettingTab {
         })
       );
 
-    new Setting(containerEl)
-      .setName("Login code")
-      .addText((text) => text.setPlaceholder("123456").onChange((v) => (this.pendingCode = v.trim())))
-      .addButton((btn) =>
-        btn.setButtonText("Verify").setCta().onClick(async () => {
+    this.step(containerEl, 2, "Email code", "Six digits from the email. Works for 10 minutes.")
+      .addText((text) =>
+        text.setPlaceholder("123456").onChange((v) => {
+          this.pendingCode = v.trim();
+          // A bot code pasted here belongs to the other tab: take it there.
           if (TELEGRAM_CODE_RE.test(this.pendingCode)) {
-            new Notice('Syncian: that\'s a Telegram code — paste it into the "Telegram code" field below instead.');
-            return;
+            new Notice("Syncian: that's a Telegram code — switched to the Telegram tab.");
+            void this.switchLoginMethod("telegram", this.pendingCode);
           }
+        })
+      )
+      .addButton((btn) =>
+        btn.setButtonText("Log in").setCta().onClick(async () => {
           if (!s.email) {
-            new Notice("Syncian: enter your email above first, or use the Telegram login below.");
+            new Notice("Syncian: type your email in step 1 first.");
             return;
           }
           try {
@@ -564,63 +595,88 @@ export class ObsyncSettingTab extends PluginSettingTab {
           }
         })
       );
-
-    this.displayTelegramLogin(containerEl);
   }
 
-  // Zero-email alternative: the bot hands out codes like "K3-482910". The code
-  // field has to be on screen without being asked for — people arrive here
-  // already holding a code, and if the only visible input is the email flow's
-  // "Login code" box, that is where the code goes (empty email -> a 400 that
-  // reads like the code was wrong). So the config lookup starts on its own and
-  // this section renders the real field the moment it lands.
+  // The bot hands out codes like "K3-482910". Its button opens the bot with a
+  // "code" start link, so the bot answers with a fresh code straight away. The
+  // code field is always on screen: people often arrive already holding one.
   private displayTelegramLogin(containerEl: HTMLElement): void {
     const state = this.telegramState;
     if (state === null) void this.fetchTelegramConfig();
 
+    const get = this.step(containerEl, 1, "Get a Telegram code", "The bot sends a code that looks like K3-482910. It works for 30 minutes.");
     if (state && "bot" in state) {
-      new Setting(containerEl)
-        .setName("Or log in with Telegram")
-        .setDesc(`Open @${state.bot}, press Start, and enter the code it sends you.`)
-        .addButton((btn) => btn.setButtonText(`Open @${state.bot}`).onClick(() => window.open(`https://t.me/${state.bot}`)));
-
-      let tgCode = "";
-      new Setting(containerEl)
-        .setName("Telegram code")
-        .addText((text) => text.setPlaceholder("K3-482910").onChange((v) => (tgCode = v.trim())))
-        .addButton((btn) =>
-          btn.setButtonText("Verify").setCta().onClick(async () => {
-            try {
-              const res = await this.plugin.api.verifyTelegram(tgCode, this.deviceName());
-              await this.completeLogin(res.token, res.identity, res.email ?? "");
-            } catch (e) {
-              new Notice(`Syncian: ${e}`);
-            }
-          })
-        );
-      return;
-    }
-
-    const setting = new Setting(containerEl)
-      .setName("Or log in with Telegram")
-      .setDesc(
-        state && "error" in state
-          ? `Couldn't reach the server: ${state.error}`
-          : "No email needed — get a login code from our Telegram bot."
+      get.addButton((btn) =>
+        btn.setButtonText(`Open @${state.bot}`).onClick(() => window.open(`https://t.me/${state.bot}?start=code`))
       );
-
-    if (state && "error" in state) {
-      setting.addButton((btn) =>
+    } else if (state && "error" in state) {
+      get.setDesc(`Couldn't reach the server: ${state.error}`).addButton((btn) =>
         btn.setButtonText("Retry").onClick(() => {
           this.telegramState = null;
           this.telegramFetchStarted = false;
           this.display();
         })
       );
-      return;
+    } else {
+      get.addButton((btn) => btn.setDisabled(true).setButtonText("Checking…"));
     }
 
-    setting.addButton((btn) => btn.setDisabled(true).setButtonText("Checking…"));
+    this.step(containerEl, 2, "Telegram code", "Paste the code from the bot.")
+      .addText((text) =>
+        text.setPlaceholder("K3-482910").setValue(this.pendingTelegramCode).onChange((v) => (this.pendingTelegramCode = v.trim()))
+      )
+      .addButton((btn) =>
+        btn.setButtonText("Log in").setCta().onClick(async () => {
+          try {
+            const res = await this.plugin.api.verifyTelegram(this.pendingTelegramCode, this.deviceName());
+            await this.completeLogin(res.token, res.identity, res.email ?? "");
+          } catch (e) {
+            new Notice(`Syncian: ${e}`);
+          }
+        })
+      );
+  }
+
+  // Which server to use, where it rarely matters: folded under the login.
+  // Open if someone already set their own server.
+  private displayServerFolded(containerEl: HTMLElement): void {
+    const s = this.plugin.settings;
+    const details = containerEl.createEl("details", { cls: "obsync-login-server" });
+    details.createEl("summary", { text: `Server · ${SERVER_LOCATION_LABELS[s.serverLocation]}` });
+    details.open = this.serverOpen || s.serverLocation === "custom";
+    details.addEventListener("toggle", () => (this.serverOpen = details.open));
+    this.displayServer(details);
+  }
+
+  private displayServer(el: HTMLElement): void {
+    const s = this.plugin.settings;
+    new Setting(el)
+      .setName("Server location")
+      .setDesc(
+        "Where Syncian connects. Automatic switches to the Russia mirror by itself if obsyncian.com can't be reached." +
+        (s.serverLocation === "auto" && s.serverUrl === MIRROR_SERVER_URL ? " Right now it is using the Russia mirror." : "")
+      )
+      .addDropdown((dropdown) => {
+        for (const [value, label] of Object.entries(SERVER_LOCATION_LABELS)) dropdown.addOption(value, label);
+        dropdown.setValue(s.serverLocation).onChange(async (value) => {
+          s.serverLocation = value as ServerLocation;
+          s.serverUrl = urlForLocation(s.serverLocation, s.serverUrl);
+          await this.plugin.saveSettings();
+          this.display();
+        });
+      });
+
+    if (s.serverLocation === "custom") {
+      new Setting(el)
+        .setName("Server URL")
+        .setDesc("The address of your own Obsyncian server.")
+        .addText((text) =>
+          text.setValue(s.serverUrl).onChange(async (value) => {
+            s.serverUrl = value.trim();
+            await this.plugin.saveSettings();
+          })
+        );
+    }
   }
 
   // Fire-and-forget: display() has already painted by the time this resolves,

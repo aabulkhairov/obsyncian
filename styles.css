@@ -297,3 +297,60 @@
   color: var(--text-muted);
   margin-right: 2px;
 }
+
+/* Logged-out screen: one switch between Telegram and email, then two
+   numbered steps for the chosen way (ObsyncSettingTab#displayLogin). */
+.obsync-login-lead {
+  margin: 0 0 var(--size-4-3);
+  color: var(--text-muted);
+}
+
+.obsync-login-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius-m);
+  background: var(--background-modifier-form-field);
+}
+
+.obsync-login-switch button {
+  height: auto;
+  padding: var(--size-4-2);
+  box-shadow: none;
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.obsync-login-switch button.is-active {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  font-weight: var(--font-semibold);
+}
+
+.obsync-login-hint {
+  margin: var(--size-2-3) var(--size-2-1) var(--size-4-2);
+}
+
+.obsync-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-right: var(--size-4-2);
+  border-radius: 50%;
+  background: var(--background-modifier-border);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-bold);
+}
+
+.obsync-login-server {
+  margin-top: var(--size-4-4);
+  color: var(--text-muted);
+}
+
+.obsync-login-server summary {
+  padding: var(--size-4-2) 0;
+  cursor: pointer;
+}
