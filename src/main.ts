@@ -4,7 +4,7 @@ import { AdapterBaseStore } from "./basestore";
 import { AdapterConfigStore } from "./configstore";
 import { Codec, PlainCodec } from "./codec";
 import { CryptoCodec, WrongPassphraseError, unlock } from "./crypto";
-import { DEFAULT_SETTINGS, ObsyncSettings, ObsyncSettingTab, SECOND_SYNC_TEXT, SECOND_SYNC_TITLE, clampSyncInterval, installIdOf, stateWrittenElsewhere, syncExcludes } from "./settings";
+import { DEFAULT_SETTINGS, ObsyncSettings, locationFromUrl, ObsyncSettingTab, SECOND_SYNC_TEXT, SECOND_SYNC_TITLE, clampSyncInterval, installIdOf, stateWrittenElsewhere, syncExcludes } from "./settings";
 import { redactPaths } from "./util";
 import { PassphraseGate } from "./passphrase";
 import { summarize, type ProblemSummary } from "./diagnose";
@@ -87,7 +87,8 @@ export default class ObsyncPlugin extends Plugin {
         void this.savePersisted();
         new Notice(`Syncian: obsyncian.com isn't reachable from this network, so this device now uses ${url}.`);
       },
-      () => `${this.manifest.version}; ${platformString()}`
+      () => `${this.manifest.version}; ${platformString()}`,
+      () => this.settings.serverLocation === "auto"
     );
     void this.reportInstallOnce();
     const configDir = this.app.vault.configDir;
@@ -733,6 +734,8 @@ export default class ObsyncPlugin extends Plugin {
   async loadPersisted() {
     const data = (await this.loadData()) as Partial<PersistedData> | null;
     this.settings = Object.assign({}, DEFAULT_SETTINGS, data?.settings);
+    // Saved before the choice existed: read it off the address.
+    if (!data?.settings?.serverLocation) this.settings.serverLocation = locationFromUrl(this.settings.serverUrl);
     // A copy, not DEFAULT_SETTINGS' own object, which every load would share.
     this.settings.publishSites = { ...(this.settings.publishSites ?? {}) };
     this.lastNotesVersion = data?.lastNotesVersion;

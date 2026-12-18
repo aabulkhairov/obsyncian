@@ -10,6 +10,13 @@ export interface ReleaseNote {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.55",
+    notes: [
+      "### 🌍 Choose where Syncian connects",
+      "Settings → Syncian now has a **Server location** menu: Automatic (the default, which switches to the Russia mirror by itself if obsyncian.com is blocked), Worldwide, Russia, or a custom server of your own. No more typing an address. If you had set the mirror address before, it shows as Russia.",
+    ].join("\n"),
+  },
+  {
     version: "1.0.54",
     notes: [
       "### 🔎 See what isn't syncing, and why",

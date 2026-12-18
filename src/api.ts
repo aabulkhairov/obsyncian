@@ -272,7 +272,10 @@ export class ApiClient {
     // the caller can save it as this device's server.
     private onMirror: (url: string) => void = () => {},
     // "1.0.53; android", so the server knows which version each device runs.
-    private clientInfo: () => string = () => ""
+    private clientInfo: () => string = () => "",
+    // False when the person chose a server themselves: Worldwide, Russia or
+    // their own. Only Automatic may switch to the mirror on its own.
+    private autoMirror: () => boolean = () => true
   ) {}
 
   // The one anonymous "installed" ping (see ObsyncPlugin#reportInstallOnce).
@@ -427,7 +430,7 @@ export class ApiClient {
     try {
       return await this.send<T>(base, method, path, body, auth, timeoutMs);
     } catch (e) {
-      if (base !== DEFAULT_SERVER_URL || !isUnreachable(e)) throw e;
+      if (!this.autoMirror() || base !== DEFAULT_SERVER_URL || !isUnreachable(e)) throw e;
       let result: T;
       try {
         result = await this.send<T>(MIRROR_SERVER_URL, method, path, body, auth, timeoutMs);

@@ -92,3 +92,25 @@ describe("falling back to the mirror", () => {
     expect(new ApiError(0, "timeout", "No response").status).toBe(0);
   });
 });
+
+describe("the server location choice", () => {
+  it("reads an address saved before the choice existed", async () => {
+    const { locationFromUrl, urlForLocation } = await import("../src/settings");
+    expect(locationFromUrl(DEFAULT_SERVER_URL)).toBe("auto");
+    expect(locationFromUrl(`${DEFAULT_SERVER_URL}/`)).toBe("auto");
+    expect(locationFromUrl(MIRROR_SERVER_URL)).toBe("russia");
+    expect(locationFromUrl("https://notes.example.org")).toBe("custom");
+    expect(urlForLocation("worldwide", MIRROR_SERVER_URL)).toBe(DEFAULT_SERVER_URL);
+    expect(urlForLocation("russia", DEFAULT_SERVER_URL)).toBe(MIRROR_SERVER_URL);
+    expect(urlForLocation("custom", "https://notes.example.org")).toBe("https://notes.example.org");
+  });
+
+  it("only Automatic switches to the mirror by itself", async () => {
+    const calls = network({ [MIRROR_SERVER_URL]: ok({}) });
+    const settings = { serverUrl: DEFAULT_SERVER_URL };
+    const api = new ApiClient(() => settings.serverUrl, () => "token", () => {}, () => "", () => false);
+
+    await expect(api.requestCode("me@example.com")).rejects.toBeDefined();
+    expect(calls).toEqual([`${DEFAULT_SERVER_URL}/v1/auth/request_code`]);
+  });
+});

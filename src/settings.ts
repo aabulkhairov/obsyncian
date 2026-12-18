@@ -1,13 +1,40 @@
 import { App, Modal, Notice, Platform, PluginSettingTab, Setting } from "obsidian";
-import { ApiError, findVaultByName, vaultLabel, type VaultInfo } from "./api";
+import { ApiError, DEFAULT_SERVER_URL, MIRROR_SERVER_URL, findVaultByName, vaultLabel, type VaultInfo } from "./api";
 import { makeKeyCheck, unlock } from "./crypto";
 import type ObsyncPlugin from "./main";
 import type { PublishSelection } from "./publish";
 import { PublishSettingsSection } from "./publishview";
 import { type ConflictMode } from "./sync";
 
+// Where Syncian connects. The address itself stays in serverUrl; this is what
+// the person chose, and whether the plugin may switch on its own.
+export type ServerLocation = "auto" | "worldwide" | "russia" | "custom";
+
+export const SERVER_LOCATION_LABELS: Record<ServerLocation, string> = {
+  auto: "Automatic",
+  worldwide: "Worldwide (obsyncian.com)",
+  russia: "Russia (ru.obsyncian.com)",
+  custom: "Custom server…",
+};
+
+// Settings saved before the choice existed carry only an address.
+export function locationFromUrl(url: string): ServerLocation {
+  const clean = url.trim().replace(/\/+$/, "");
+  if (!clean || clean === DEFAULT_SERVER_URL) return "auto";
+  if (clean === MIRROR_SERVER_URL) return "russia";
+  return "custom";
+}
+
+// The address a choice stands for. A custom server keeps whatever was typed.
+export function urlForLocation(location: ServerLocation, current: string): string {
+  if (location === "russia") return MIRROR_SERVER_URL;
+  if (location === "custom") return current;
+  return DEFAULT_SERVER_URL;
+}
+
 export interface ObsyncSettings {
   serverUrl: string;
+  serverLocation: ServerLocation;
   email: string;
   identity: string;
   apiToken: string;
@@ -102,6 +129,7 @@ export function clampSyncInterval(value: number): number {
 
 export const DEFAULT_SETTINGS: ObsyncSettings = {
   serverUrl: "https://obsyncian.com",
+  serverLocation: "auto",
   email: "",
   identity: "",
   apiToken: "",
@@ -261,14 +289,32 @@ export class ObsyncSettingTab extends PluginSettingTab {
     containerEl.empty();
 
     new Setting(containerEl)
-      .setName("Server URL")
-      .setDesc("Obsyncian API endpoint. Leave default unless self-hosting.")
-      .addText((text) =>
-        text.setValue(s.serverUrl).onChange(async (value) => {
-          s.serverUrl = value.trim();
+      .setName("Server location")
+      .setDesc(
+        "Where Syncian connects. Automatic switches to the Russia mirror by itself if obsyncian.com can't be reached." +
+        (s.serverLocation === "auto" && s.serverUrl === MIRROR_SERVER_URL ? " Right now it is using the Russia mirror." : "")
+      )
+      .addDropdown((dropdown) => {
+        for (const [value, label] of Object.entries(SERVER_LOCATION_LABELS)) dropdown.addOption(value, label);
+        dropdown.setValue(s.serverLocation).onChange(async (value) => {
+          s.serverLocation = value as ServerLocation;
+          s.serverUrl = urlForLocation(s.serverLocation, s.serverUrl);
           await this.plugin.saveSettings();
-        })
-      );
+          this.display();
+        });
+      });
+
+    if (s.serverLocation === "custom") {
+      new Setting(containerEl)
+        .setName("Server URL")
+        .setDesc("The address of your own Obsyncian server.")
+        .addText((text) =>
+          text.setValue(s.serverUrl).onChange(async (value) => {
+            s.serverUrl = value.trim();
+            await this.plugin.saveSettings();
+          })
+        );
+    }
 
     // The vault list belongs to one link attempt on one account: drop it
     // outside the link screen so coming back (another account, an unlink)
