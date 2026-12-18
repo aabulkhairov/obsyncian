@@ -10,6 +10,15 @@ export interface ReleaseNote {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.54",
+    notes: [
+      "### 🔎 See what isn't syncing, and why",
+      "The Syncian sidebar now lists the files that can't sync right now, with the reason and what to do about it, and it stays there until the problem is gone. The status line says “synced · 3 not synced” instead of just “synced”.",
+      "### 📋 Copy report for support",
+      "One button copies a report you can paste to support: version, platform and the problem files by name. Only you send the names; Syncian itself only reports general traits of a failing file (a hidden folder, a long path, the file type), never its name.",
+    ].join("\n"),
+  },
+  {
     version: "1.0.53",
     notes: [
       "### 📱 Phone and computer with different settings folders",

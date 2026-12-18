@@ -4,6 +4,7 @@ import { BaseStore } from "./basestore";
 import { ConfigStore } from "./configstore";
 import { Codec } from "./codec";
 import { isMergeablePath, merge3Markers, mergeJson, mergeUnion, tryDecodeUtf8 } from "./merge";
+import { classify, pathTraits, type Problem, type Stage } from "./diagnose";
 import { conflictPath, creatableName, dirname, hasForbiddenNameChars, sha256Hex } from "./util";
 
 export interface IndexEntry {
@@ -57,6 +58,8 @@ export interface PendingChange {
   change: ChangeRecord;
   attempts: number;
   nextAt: number; // epoch ms before which this isn't retried (backoff)
+  // Why it failed, kept so the sidebar can keep listing it between retries.
+  problem?: Problem;
 }
 
 export function emptySyncState(): SyncState {
@@ -116,6 +119,8 @@ export interface SyncReport {
   // that may leave the device (anonymous error reports). Note names are as
   // private as note contents.
   reportable: string[];
+  // What failed this cycle, classified (see diagnose.ts).
+  problems: Problem[];
   // Files whose push lost a race to another device (version_conflict,
   // path_taken). Not errors: the next cycle pulls the other side, merges and
   // pushes again.
@@ -311,9 +316,13 @@ class RetryLater extends Error {}
 // single larger change gets a slice to itself).
 // Records an error in full for this device's own display, and path-free for
 // anything that gets reported off the device.
-function recordError(report: SyncReport, message: string, path?: string): void {
+function recordError(report: SyncReport, message: string, path?: string, stage: Stage = "other", foreign = false): Problem {
   report.errors.push(message);
   report.reportable.push(path ? message.split(path).join("<file>") : message);
+  const traits = path ? pathTraits(path, foreign) : null;
+  const problem: Problem = { stage, code: classify(message, traits), traits, path };
+  report.problems.push(problem);
+  return problem;
 }
 
 function slicesBySize(changes: ChangeRecord[], limit: number): ChangeRecord[][] {
@@ -366,7 +375,7 @@ export class SyncEngine {
   // periodic retry to notice a plan upgrade without re-hammering the
   // server every cycle in between. clearBlocked() forces an earlier retry
   // (e.g. right after the user upgrades) without waiting for a restart.
-  private blocked = new Map<string, { size: number; mtime: number }>();
+  private blocked = new Map<string, { size: number; mtime: number; code: string }>();
   // The user's answer to a held mass deletion, consumed by the next cycle.
   private heldDecision: "delete" | "restore" | null = null;
   private confirmedMassDelete = false;
@@ -420,6 +429,21 @@ export class SyncEngine {
     return this.running;
   }
 
+  // Everything this device currently can't sync, with the reason: changes
+  // parked for retry and files the server refuses. Unlike the last cycle's
+  // report this stays put between retries, so the sidebar can keep saying so.
+  problems(): Problem[] {
+    const out: Problem[] = [];
+    for (const [fileId, p] of Object.entries(this.state.pending ?? {})) {
+      if (p.problem) out.push({ ...p.problem, fileId });
+    }
+    for (const [path, b] of this.blocked) {
+      const traits = pathTraits(path, this.configStore.foreignConfig(path));
+      out.push({ stage: "push", code: b.code === "file_too_large" ? "too_large" : classify(b.code, traits), traits, path });
+    }
+    return out;
+  }
+
   // Forces the next cycle to retry every permanently-blocked file, even if
   // it hasn't changed — used when the user explicitly asks to sync (e.g.
   // right after upgrading their plan), so they don't have to edit the file
@@ -459,7 +483,7 @@ export class SyncEngine {
   async sync(): Promise<SyncReport | null> {
     if (this.running) return null;
     this.running = true;
-    const report: SyncReport = { pulled: 0, pushed: 0, deletedLocal: 0, deletedRemote: 0, conflicts: 0, merged: 0, renamed: 0, errors: [], reportable: [], deferred: [], unwritablePaths: [], caseClashes: [], quotaBlocked: false, paymentRequired: false, vaultGone: false, heldDeletions: 0, interrupted: 0, offline: false, signedOut: false, vaultFrozen: false, vaultReplaced: null };
+    const report: SyncReport = { pulled: 0, pushed: 0, deletedLocal: 0, deletedRemote: 0, conflicts: 0, merged: 0, renamed: 0, errors: [], reportable: [], problems: [], deferred: [], unwritablePaths: [], caseClashes: [], quotaBlocked: false, paymentRequired: false, vaultGone: false, heldDeletions: 0, interrupted: 0, offline: false, signedOut: false, vaultFrozen: false, vaultReplaced: null };
     this.interruptedIds.clear();
     const decision = this.heldDecision;
     this.heldDecision = null;
@@ -490,6 +514,7 @@ export class SyncEngine {
         report.errors.length ? `errors (${report.errors.length})`
           : report.interrupted ? `connection lost — ${report.interrupted} to finish next sync`
           : report.heldDeletions ? `${report.heldDeletions} deletions on hold`
+          : this.problems().length ? `synced ${at} · ${this.problems().length} not synced`
           : `synced ${at}`
       );
       return report;
@@ -653,12 +678,15 @@ export class SyncEngine {
       await this.applyRemoteChange(change, report, blobs);
       if (this.state.pending) delete this.state.pending[change.file_id];
     } catch (e) {
+      let problem: Problem | undefined;
       if (!(e instanceof RetryLater)) {
         let path: string | undefined;
         try { path = normalizePath(await this.codec.decodePath(change.encrypted_path)); } catch { path = undefined; }
         // The name is for the person at this device; recordError strips it
         // from what is reported to us.
-        recordError(report, `pull ${change.file_id}: ${e}${path ? ` (${path})` : ""}`, path);
+        problem = recordError(report, `pull ${change.file_id}: ${e}${path ? ` (${path})` : ""}`, path, "apply", path ? this.configStore.foreignConfig(path) : false);
+        problem.fileId = change.file_id;
+        if (!path) problem.code = "unreadable_record";
       }
       const pending = (this.state.pending ??= {});
       const prev = pending[change.file_id];
@@ -667,7 +695,7 @@ export class SyncEngine {
       // it doesn't count towards the backoff, and is due again at once.
       const attempts = this.interruptedIds.has(change.file_id) ? (same ? prev.attempts : 0) : same ? prev.attempts + 1 : 1;
       const delay = attempts < 2 ? 0 : Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** (attempts - 2));
-      pending[change.file_id] = { change, attempts, nextAt: Date.now() + delay };
+      pending[change.file_id] = { change, attempts, nextAt: Date.now() + delay, ...(problem ? { problem } : prev?.problem ? { problem: prev.problem } : {}) };
     }
   }
 
@@ -831,7 +859,7 @@ export class SyncEngine {
           // plain ones did not).
           const expected = hashes.get(fileId);
           if (expected && (await sha256Hex(bytes)) !== expected) {
-            recordError(report, `download ${fileId}: the file arrived damaged or replaced on the way (checksum differs); trying again later`);
+            recordError(report, `download ${fileId}: the file arrived damaged or replaced on the way (checksum differs); trying again later`, undefined, "pull");
             continue;
           }
           blobs.set(fileId, bytes);
@@ -841,7 +869,7 @@ export class SyncEngine {
             this.interruptedIds.add(fileId);
             report.interrupted++;
           } else {
-            recordError(report, `download ${fileId}: ${e}`);
+            recordError(report, `download ${fileId}: ${e}`, undefined, "pull");
           }
         }
       }
@@ -1068,7 +1096,7 @@ export class SyncEngine {
     await this.writeLocal(path, plaintext);
     const written = this.app.vault.getAbstractFileByPath(path);
     if (!(written instanceof TFile)) {
-      recordError(report, `pull ${change.file_id}: wrote ${path} but can't stat it back`, path);
+      recordError(report, `pull ${change.file_id}: wrote ${path} but can't stat it back`, path, "apply");
       return;
     }
     this.updateEntry(change.file_id, {
@@ -1408,7 +1436,7 @@ export class SyncEngine {
         const job = await this.prepareJob(file.path, false, mtime, size, byPath.get(file.path), () => this.app.vault.readBinary(file));
         if (job) await this.enqueue(run, job);
       } catch (e) {
-        recordError(report, `push ${file.path}: ${e}`, file.path);
+        recordError(report, `push ${file.path}: ${e}`, file.path, "push");
       }
       processed++;
       if (processed % 5 === 0 || processed === localFiles.length) {
@@ -1649,10 +1677,10 @@ export class SyncEngine {
     } else if (e instanceof ApiError && PERMANENT_ERROR_CODES.has(e.code)) {
       // Won't succeed again until the file or the plan changes — stop
       // retrying it every cycle.
-      this.blocked.set(job.path, { size: job.size, mtime: job.mtime });
-      recordError(report, `skipped (${e.code}): ${job.path} — will retry once the file changes or you upgrade`, job.path);
+      this.blocked.set(job.path, { size: job.size, mtime: job.mtime, code: e.code });
+      recordError(report, `skipped (${e.code}): ${job.path} — will retry once the file changes or you upgrade`, job.path, "push");
     } else {
-      recordError(report, `push ${job.path}: ${e}`, job.path);
+      recordError(report, `push ${job.path}: ${e}`, job.path, "push");
     }
   }
 
@@ -1720,7 +1748,7 @@ export class SyncEngine {
         if ("err" in result) {
           if (isConnectionLoss(result.err)) report.interrupted++;
           if (result.err instanceof ApiError && result.err.code === "vault_encrypting") report.vaultFrozen = true;
-          else recordError(report, `delete ${entry.path}: ${result.err}`, entry.path);
+          else recordError(report, `delete ${entry.path}: ${result.err}`, entry.path, "push");
           continue;
         }
         delete this.state.files[fileId];
@@ -1764,7 +1792,7 @@ export class SyncEngine {
         const job = await this.prepareJob(cf.path, true, cf.mtime, cf.size, byPath.get(cf.path), () => this.configStore.read(cf.path));
         if (job) await this.enqueue(run, job);
       } catch (e) {
-        recordError(report, `push ${cf.path}: ${e}`, cf.path);
+        recordError(report, `push ${cf.path}: ${e}`, cf.path, "push");
       }
     }
     await this.flush(run);

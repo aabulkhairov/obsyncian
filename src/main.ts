@@ -7,6 +7,7 @@ import { CryptoCodec, WrongPassphraseError, unlock } from "./crypto";
 import { DEFAULT_SETTINGS, ObsyncSettings, ObsyncSettingTab, SECOND_SYNC_TEXT, SECOND_SYNC_TITLE, clampSyncInterval, installIdOf, stateWrittenElsewhere, syncExcludes } from "./settings";
 import { redactPaths } from "./util";
 import { PassphraseGate } from "./passphrase";
+import { summarize, type ProblemSummary } from "./diagnose";
 import { ChangeSignal, LocalChanges } from "./signal";
 import { hostOf, noteConnectivity } from "./connectivity";
 import { SyncEngine, SyncReport, SyncState, adoptVaultState, emptySyncState } from "./sync";
@@ -68,6 +69,8 @@ export default class ObsyncPlugin extends Plugin {
   // data.json was last written by another computer's install: a second sync
   // tool is copying it around. Shown in the sidebar until Obsidian restarts.
   secondSyncDetected = false;
+  private lastProblemSig = "";
+  private lastProblemSentAt = 0;
   // What savePersisted last wrote, to skip rewriting an unchanged data.json.
   private lastSaved = "";
   private lastSavedSyncAt = 0;
@@ -83,7 +86,8 @@ export default class ObsyncPlugin extends Plugin {
         this.settings.serverUrl = url;
         void this.savePersisted();
         new Notice(`Syncian: obsyncian.com isn't reachable from this network, so this device now uses ${url}.`);
-      }
+      },
+      () => `${this.manifest.version}; ${platformString()}`
     );
     void this.reportInstallOnce();
     const configDir = this.app.vault.configDir;
@@ -371,7 +375,7 @@ export default class ObsyncPlugin extends Plugin {
       }
       if (report?.errors.length) {
         console.warn("[obsync] sync errors:", report.errors);
-        this.reportError("sync", report.reportable.slice(0, 5).join("\n"));
+        this.reportError("sync", report.reportable.slice(0, 5).join("\n"), summarize(report.problems));
       }
       // Out of storage: hold auto-sync and tell the user, once. We deliberately
       // don't reportError() this — it's a billing state, not a bug, and it's
@@ -442,7 +446,7 @@ export default class ObsyncPlugin extends Plugin {
       }
       this.pendingSyncErrorStreak++;
       console.error("[obsync] sync failed:", e);
-      this.lastReport = { pulled: 0, pushed: 0, deletedLocal: 0, deletedRemote: 0, conflicts: 0, merged: 0, renamed: 0, errors: [String(e)], reportable: [String(e)], deferred: [], unwritablePaths: [], caseClashes: [], quotaBlocked: false, paymentRequired: false, vaultGone: false, heldDeletions: 0, interrupted: 0, offline: false, signedOut: false, vaultFrozen: false, vaultReplaced: null };
+      this.lastReport = { pulled: 0, pushed: 0, deletedLocal: 0, deletedRemote: 0, conflicts: 0, merged: 0, renamed: 0, errors: [String(e)], reportable: [String(e)], problems: [], deferred: [], unwritablePaths: [], caseClashes: [], quotaBlocked: false, paymentRequired: false, vaultGone: false, heldDeletions: 0, interrupted: 0, offline: false, signedOut: false, vaultFrozen: false, vaultReplaced: null };
       this.lastReportAt = Date.now();
       // The first frames say where an unexpected failure (a TypeError, not
       // a refusal from the server) came from; file names never appear in them.
@@ -586,10 +590,22 @@ export default class ObsyncPlugin extends Plugin {
     }
   }
 
-  reportError(context: string, message: string) {
+  reportError(context: string, message: string, problems?: ProblemSummary[]) {
     if (!this.settings.reportErrors || !this.connected) return;
+    // The same problems again and again: once is news, the rest is noise. The
+    // server counts how many devices have them; one in a while is enough.
+    if (problems?.length) {
+      const sig = JSON.stringify(problems.map((p) => [p.stage, p.code, p.count]));
+      const now = Date.now();
+      if (sig === this.lastProblemSig && now - this.lastProblemSentAt < 6 * 3_600_000) return;
+      this.lastProblemSig = sig;
+      this.lastProblemSentAt = now;
+    }
     this.api
-      .reportError({ context, message: redactPaths(message), plugin_version: this.manifest.version, platform: platformString() })
+      .reportError({
+        context, message: redactPaths(message), plugin_version: this.manifest.version, platform: platformString(),
+        ...(problems?.length ? { problems: problems.map((p) => ({ ...p, config_dir_custom: this.app.vault.configDir !== ".obsidian" })) } : {}),
+      })
       .catch((e) => console.warn("[obsync] failed to report error:", e));
   }
 

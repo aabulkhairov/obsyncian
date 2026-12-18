@@ -1,4 +1,5 @@
-import { ItemView, WorkspaceLeaf } from "obsidian";
+import { ItemView, Notice, WorkspaceLeaf } from "obsidian";
+import { problemHint, problemReport, problemTitle, type Problem, type ProblemCode } from "./diagnose";
 import type ObsyncPlugin from "./main";
 import { formatBytes } from "./util";
 import { SECOND_SYNC_TEXT, SECOND_SYNC_TITLE } from "./settings";
@@ -129,7 +130,41 @@ export class ObsyncStatusView extends ItemView {
     });
     pauseBtn.onclick = () => this.plugin.togglePause();
 
+    this.renderProblems(el);
     this.renderLastReport(el);
+  }
+
+  // What this device can't sync right now and why. Stays until it's fixed,
+  // unlike the last cycle's report, which a retry that isn't due yet empties.
+  private renderProblems(el: HTMLElement): void {
+    const problems = this.plugin.engine?.problems() ?? [];
+    const clashes = this.plugin.lastReport?.caseClashes ?? [];
+    if (!problems.length && !clashes.length) return;
+    const byCode = new Map<ProblemCode, Problem[]>();
+    for (const p of problems) byCode.set(p.code, [...(byCode.get(p.code) ?? []), p]);
+
+    const box = el.createDiv({ cls: "obsync-errors" });
+    box.createDiv({ cls: "obsync-errors-title", text: `${problems.length} file(s) not synced` });
+    for (const [code, list] of byCode) {
+      box.createDiv({ cls: "obsync-error-line", text: `${problemTitle(code)}: ${list.length}` });
+      box.createDiv({ cls: "obsync-error-line obsync-muted", text: problemHint(code) });
+      for (const p of list.slice(0, 3)) {
+        if (p.path) box.createDiv({ cls: "obsync-error-line obsync-muted", text: p.path });
+      }
+      if (list.length > 3) box.createDiv({ cls: "obsync-error-line obsync-muted", text: `…and ${list.length - 3} more` });
+    }
+    const actions = box.createDiv({ cls: "obsync-buttons" });
+    actions.createEl("button", { text: "Copy report for support" }).onclick = () => {
+      const text = problemReport(problems, {
+        version: this.plugin.manifest.version,
+        platform: window.navigator.platform || "unknown",
+        configDir: this.app.vault.configDir,
+      });
+      void window.navigator.clipboard.writeText(text).then(
+        () => new Notice("Syncian: report copied. It lists file names, so send it only to support."),
+        () => new Notice("Syncian: couldn't copy the report.")
+      );
+    };
   }
 
   // What actually happened last time: moved counts, conflicts, and the

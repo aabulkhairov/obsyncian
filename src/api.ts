@@ -270,7 +270,9 @@ export class ApiClient {
     private token: () => string,
     // Called once the mirror answered where the default server didn't, so
     // the caller can save it as this device's server.
-    private onMirror: (url: string) => void = () => {}
+    private onMirror: (url: string) => void = () => {},
+    // "1.0.53; android", so the server knows which version each device runs.
+    private clientInfo: () => string = () => ""
   ) {}
 
   // The one anonymous "installed" ping (see ObsyncPlugin#reportInstallOnce).
@@ -385,7 +387,7 @@ export class ApiClient {
     return this.req("POST", `/v1/publish/sites/${siteId}/commit`, body, true, body.final ? PUBLISH_FINAL_TIMEOUT_MS : BATCH_TIMEOUT_MS);
   }
 
-  reportError(payload: { message: string; context: string; plugin_version: string; platform: string }): Promise<void> {
+  reportError(payload: { message: string; context: string; plugin_version: string; platform: string; problems?: unknown[] }): Promise<void> {
     return this.req("POST", "/v1/errors", payload);
   }
 
@@ -448,7 +450,7 @@ export class ApiClient {
         method,
         contentType: body === undefined ? undefined : "application/json",
         body: body === undefined ? undefined : JSON.stringify(body),
-        headers: auth ? { Authorization: `Bearer ${this.token()}`, "X-Obsyncian-Protocol": SYNC_PROTOCOL } : {},
+        headers: auth ? { Authorization: `Bearer ${this.token()}`, "X-Obsyncian-Protocol": SYNC_PROTOCOL, ...(this.clientInfo() ? { "X-Obsyncian-Client": this.clientInfo() } : {}) } : {},
         throw: false,
       }),
       timeoutMs,
