@@ -10,6 +10,13 @@ export interface ReleaseNote {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.57",
+    notes: [
+      "### 🔑 A clearer way to log in",
+      "Logging in on a new device now starts with a choice: **Telegram** or **Email**. Each shows two numbered steps, get a code and paste it, with the field named for where the code comes from. The bot button opens the bot already sending you a code, and a Telegram code pasted in the email tab moves to the right place by itself.",
+    ].join("\n"),
+  },
+  {
     version: "1.0.55",
     notes: [
       "### 🌍 Choose where Syncian connects",
