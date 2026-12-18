@@ -1,4 +1,4 @@
-import { ItemView, Notice, WorkspaceLeaf } from "obsidian";
+import { ItemView, Notice, Platform, WorkspaceLeaf } from "obsidian";
 import { problemHint, problemReport, problemTitle, type Problem, type ProblemCode } from "./diagnose";
 import type ObsyncPlugin from "./main";
 import { formatBytes } from "./util";
@@ -157,7 +157,7 @@ export class ObsyncStatusView extends ItemView {
     actions.createEl("button", { text: "Copy report for support" }).onclick = () => {
       const text = problemReport(problems, {
         version: this.plugin.manifest.version,
-        platform: window.navigator.platform || "unknown",
+        platform: platformName(),
         configDir: this.app.vault.configDir,
       });
       void window.navigator.clipboard.writeText(text).then(
@@ -269,4 +269,15 @@ function relativeTime(ts: number): string {
   if (hr < 24) return `${hr}h ago`;
   const day = Math.round(hr / 24);
   return `${day}d ago`;
+}
+
+// Which OS the report came from, by Obsidian's Platform API: the community
+// review rejects reading it from navigator.
+function platformName(): string {
+  if (Platform.isIosApp) return "ios";
+  if (Platform.isAndroidApp) return "android";
+  if (Platform.isMacOS) return "macos";
+  if (Platform.isWin) return "windows";
+  if (Platform.isLinux) return "linux";
+  return Platform.isMobile ? "mobile-other" : "desktop-other";
 }
