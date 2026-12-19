@@ -9,6 +9,7 @@ export type ProblemCode =
   | "missing_path_windows" // ENOENT on a name Windows can't hold (long, trailing dot, reserved)
   | "too_large"       // over the plan's per-file limit
   | "forbidden_name"  // characters Obsidian won't create
+  | "windows_name"    // a name Windows can't hold (ends in a dot or space, reserved)
   | "case_clash"      // two files differing only in letter case
   | "checksum"        // arrived other than as uploaded
   | "unreadable_record" // a server record this device can't decode
@@ -96,6 +97,10 @@ const TEXT: Record<ProblemCode, { title: string; hint: string }> = {
   forbidden_name: {
     title: "Name Obsidian won't create",
     hint: "The name has a character Obsidian forbids (\\ : * ? \" < > |). Rename it on the device where it lives.",
+  },
+  windows_name: {
+    title: "Name Windows can't hold",
+    hint: "A folder or file name ends with a dot or a space, or is a reserved Windows name (CON, NUL, COM1…). Windows can't create it, so this computer skips it. Rename it on the device where it lives, for example remove the final dot, and it will sync.",
   },
   case_clash: {
     title: "Two files differ only in capital letters",

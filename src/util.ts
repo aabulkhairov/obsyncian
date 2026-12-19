@@ -56,6 +56,18 @@ export function creatableName(path: string): string {
   return path.slice(0, slash + 1) + path.slice(slash + 1).replace(/[\\:*?"<>|]/g, "_");
 }
 
+// Windows cannot hold a name that ends in a dot or a space (it silently drops
+// the character, and the folder or file can then no longer be opened), nor the
+// device names CON, PRN, AUX, NUL, COM1–9, LPT1–9, with or without an
+// extension. Android, Linux and macOS allow all of these, so a file made there
+// can arrive on a Windows computer under a name it cannot create.
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+export function windowsUnsafeName(path: string): boolean {
+  return path.split("/").some((segment) =>
+    segment.length > 0 && (/[. ]$/.test(segment) || WINDOWS_RESERVED.test(segment.replace(/\..*$/, "")))
+  );
+}
+
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   const units = ["KB", "MB", "GB", "TB"];

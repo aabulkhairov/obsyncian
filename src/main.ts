@@ -374,9 +374,9 @@ export default class ObsyncPlugin extends Plugin {
         if (due) this.reportError("connectivity", due);
         await this.savePersisted();
       }
-      if (report?.errors.length) {
-        console.warn("[obsync] sync errors:", report.errors);
-        this.reportError("sync", report.reportable.slice(0, 5).join("\n"), summarize(report.problems));
+      if (report?.errors.length) console.warn("[obsync] sync errors:", report.errors);
+      if (report?.errors.length || report?.problems.length) {
+        this.reportError("sync", report.reportable.slice(0, 5).join("\n") || `${report.problems.length} file(s) skipped on this device`, summarize(report.problems));
       }
       // Out of storage: hold auto-sync and tell the user, once. We deliberately
       // don't reportError() this — it's a billing state, not a bug, and it's

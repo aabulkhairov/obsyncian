@@ -1,11 +1,11 @@
-import { App, Notice, TFile, normalizePath } from "obsidian";
+import { App, Notice, Platform, TFile, normalizePath } from "obsidian";
 import { ApiClient, ApiError, ChangeRecord, CommitPayload, isConnectionLoss, type VaultInfo } from "./api";
 import { BaseStore } from "./basestore";
 import { ConfigStore } from "./configstore";
 import { Codec } from "./codec";
 import { isMergeablePath, merge3Markers, mergeJson, mergeUnion, tryDecodeUtf8 } from "./merge";
-import { classify, pathTraits, type Problem, type Stage } from "./diagnose";
-import { conflictPath, creatableName, dirname, hasForbiddenNameChars, sha256Hex } from "./util";
+import { classify, pathTraits, type Problem, type ProblemCode, type Stage } from "./diagnose";
+import { conflictPath, creatableName, dirname, hasForbiddenNameChars, sha256Hex, windowsUnsafeName } from "./util";
 
 export interface IndexEntry {
   path: string;
@@ -47,6 +47,11 @@ export interface SyncState {
   // after it — so they are parked here and retried until they apply or a
   // newer change to the same file replaces them. Keyed by file_id.
   pending?: Record<string, PendingChange>;
+  // Files the server has that this device can't hold under their name (a name
+  // Obsidian won't create, or one Windows can't), by file_id. Kept so the
+  // sidebar keeps listing them; each leaves when the file is renamed, deleted
+  // or becomes writable.
+  unwritable?: Record<string, { code: ProblemCode; path: string }>;
   // The server's latest word on whether renames may be sent as path changes
   // (ChangesPage.in_place_renames). False until it says so — plugins released
   // before this one mishandle a rename that arrives together with an edit, so
@@ -79,6 +84,7 @@ export function adoptVaultState(state: SyncState, vaultId: string): boolean {
   state.files = {};
   state.lastSyncAt = undefined;
   state.pending = undefined;
+  state.unwritable = undefined;
   state.renamesOk = undefined;
   state.vaultId = vaultId || undefined;
   return false;
@@ -436,6 +442,9 @@ export class SyncEngine {
     const out: Problem[] = [];
     for (const [fileId, p] of Object.entries(this.state.pending ?? {})) {
       if (p.problem) out.push({ ...p.problem, fileId });
+    }
+    for (const [fileId, u] of Object.entries(this.state.unwritable ?? {})) {
+      out.push({ stage: "apply", code: u.code, traits: pathTraits(u.path), path: u.path, fileId });
     }
     for (const [path, b] of this.blocked) {
       const traits = pathTraits(path, this.configStore.foreignConfig(path));
@@ -822,11 +831,9 @@ export class SyncEngine {
       // bandwidth fetching their blobs (the change is skipped and the cursor
       // advances regardless).
       if (this.configStore.owns(path) && !this.cb.syncConfig()) continue;
-      if (this.unwritableHere(normalizePath(path))) {
-        if (!report.unwritablePaths.includes(path)) report.unwritablePaths.push(path);
-      } else {
-        need.push(c);
-      }
+      const reason = this.unwritableReason(normalizePath(path));
+      if (reason) this.noteUnwritable(report, c.file_id, path, reason);
+      else need.push(c);
     }
     if (!need.length) return blobs;
 
@@ -889,6 +896,7 @@ export class SyncEngine {
     if (entry && entry.version >= change.version) return;
 
     if (change.deleted) {
+      this.clearUnwritable(change.file_id);
       await this.applyRemoteDelete(change, entry, report);
       return;
     }
@@ -1006,8 +1014,26 @@ export class SyncEngine {
   // server for good — every local edit rejected as stale, or, for a file not
   // indexed yet, re-uploaded under a new id each cycle and refused as a
   // duplicate path.
-  private unwritableHere(path: string): boolean {
-    return hasForbiddenNameChars(path) && !(this.app.vault.getAbstractFileByPath(path) instanceof TFile);
+  private unwritableReason(path: string): ProblemCode | null {
+    if (this.app.vault.getAbstractFileByPath(path) instanceof TFile) return null;
+    if (hasForbiddenNameChars(path)) return "forbidden_name";
+    if (Platform.isWin && windowsUnsafeName(path)) return "windows_name";
+    return null;
+  }
+
+  // Skipped without an error: retrying can never work. It is listed in the
+  // sidebar (kept in the state, not just this cycle's report) and counted once
+  // in what is reported to us.
+  private noteUnwritable(report: SyncReport, fileId: string, path: string, code: ProblemCode): void {
+    if (!report.unwritablePaths.includes(path)) report.unwritablePaths.push(path);
+    const known = this.state.unwritable?.[fileId];
+    (this.state.unwritable ??= {})[fileId] = { code, path };
+    if (known?.path === path && known.code === code) return;
+    report.problems.push({ stage: "apply", code, traits: pathTraits(path), path, fileId });
+  }
+
+  private clearUnwritable(fileId: string): void {
+    if (this.state.unwritable?.[fileId]) delete this.state.unwritable[fileId];
   }
 
   private async applyRemoteContent(
@@ -1029,10 +1055,12 @@ export class SyncEngine {
     if (isExcluded(path, this.cb.excludes())) return;
     // Covers the paths prefetch already skipped, plus renames TO a
     // forbidden name (which need no blob but would still fail to write).
-    if (this.unwritableHere(path)) {
-      if (!report.unwritablePaths.includes(path)) report.unwritablePaths.push(path);
+    const reason = this.unwritableReason(path);
+    if (reason) {
+      this.noteUnwritable(report, change.file_id, path, reason);
       return;
     }
+    this.clearUnwritable(change.file_id);
 
     // Renamed on the other device, with or without a content change. Move
     // our copy first, so whatever comes next — nothing, a plain update, a

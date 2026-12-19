@@ -10,6 +10,15 @@ export interface ReleaseNote {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.58",
+    notes: [
+      "### 🪟 Names Windows can't hold are skipped, not failed",
+      "A folder or file name that ends in a dot or a space (or is a reserved name like CON or NUL) can be created on a phone but not on Windows. Syncian now skips such files on Windows instead of failing on them every sync, and lists them in the sidebar with what to do: rename them on the device where they live and they sync.",
+      "### 🗑️ Delete a vault from the cloud",
+      "Settings → Syncian → **Delete from the cloud…** removes the vault and its files from our servers once you type the vault's name to confirm. Your notes on this device are not touched.",
+    ].join("\n"),
+  },
+  {
     version: "1.0.57",
     notes: [
       "### 🔑 A clearer way to log in",

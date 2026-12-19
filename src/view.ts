@@ -213,20 +213,6 @@ export class ObsyncStatusView extends ItemView {
       actions.createEl("button", { text: "Delete everywhere", cls: "mod-warning" }).onclick = () => this.plugin.resolveHeldDeletions("delete");
     }
 
-    if (report.unwritablePaths.length) {
-      const box = section.createDiv({ cls: "obsync-errors" });
-      box.createDiv({
-        cls: "obsync-errors-title",
-        text: `${report.unwritablePaths.length} file(s) can't sync to this device — names contain characters Obsidian forbids (\\ : * ? " < > |). Rename them on the device where they live:`,
-      });
-      for (const path of report.unwritablePaths.slice(0, 5)) {
-        box.createDiv({ cls: "obsync-error-line", text: path });
-      }
-      if (report.unwritablePaths.length > 5) {
-        box.createDiv({ cls: "obsync-error-line obsync-muted", text: `…and ${report.unwritablePaths.length - 5} more` });
-      }
-    }
-
     if (report.caseClashes.length) {
       const box = section.createDiv({ cls: "obsync-errors" });
       box.createDiv({
