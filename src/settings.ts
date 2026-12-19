@@ -1,10 +1,11 @@
 import { App, Modal, Notice, Platform, PluginSettingTab, Setting } from "obsidian";
-import { ApiError, DEFAULT_SERVER_URL, MIRROR_SERVER_URL, findVaultByName, vaultLabel, type VaultInfo } from "./api";
+import { ApiError, DEFAULT_SERVER_URL, MIRROR_SERVER_URL, findVaultByName, vaultLabel, type VaultDeletionPreview, type VaultInfo } from "./api";
 import { makeKeyCheck, unlock } from "./crypto";
 import type ObsyncPlugin from "./main";
 import type { PublishSelection } from "./publish";
 import { PublishSettingsSection } from "./publishview";
 import { type ConflictMode } from "./sync";
+import { formatBytes } from "./util";
 
 // Where Syncian connects. The address itself stays in serverUrl; this is what
 // the person chose, and whether the plugin may switch on its own.
@@ -378,6 +379,22 @@ export class ObsyncSettingTab extends PluginSettingTab {
           // People unlink expecting to free a device; unlinking only stops
           // syncing this vault.
           new Notice("Syncian: vault unlinked. This device is still signed in to your account — use Log out above to free its device slot.", 8000);
+        })
+      );
+
+    new Setting(containerEl)
+      .setName("Delete from the cloud")
+      .setDesc(
+        "Erases this vault from our servers for good: every file, the whole version history and sites published from it. " +
+        "Notes on this device stay as they are. Other devices stop syncing it."
+      )
+      .addButton((btn) =>
+        btn.setButtonText("Delete…").setWarning().onClick(() => {
+          if (s.encryption) {
+            new Notice("Syncian: finish or cancel the vault encryption first (below).");
+            return;
+          }
+          new DeleteVaultModal(this.app, this.plugin, s.vaultId, s.vaultName, () => this.display()).open();
         })
       );
 
@@ -1077,6 +1094,92 @@ class UnencryptedConfirmModal extends Modal {
       this.close();
       this.onChoice(true);
     };
+  }
+
+  onClose(): void {
+    this.contentEl.empty();
+  }
+}
+
+// "Delete from the cloud": the first confirmation is this dialog, which
+// says what gets erased (asked from the server, so the numbers are the
+// cloud's, not this device's); the second is typing the vault's name. The
+// server checks the name too, so a stray request can't erase anything.
+class DeleteVaultModal extends Modal {
+  constructor(
+    app: App,
+    private plugin: ObsyncPlugin,
+    private vaultId: string,
+    private vaultName: string,
+    private onDeleted: () => void
+  ) {
+    super(app);
+  }
+
+  onOpen(): void {
+    this.titleEl.setText(`Delete "${this.vaultName}" from the cloud?`);
+    const status = this.contentEl.createEl("p", { text: "Checking what's stored…", cls: "obsync-muted" });
+    this.plugin.api.vaultDeletionPreview(this.vaultId).then(
+      (preview) => {
+        status.remove();
+        this.renderConfirm(preview);
+      },
+      (e) => {
+        status.removeClass("obsync-muted");
+        status.setText(
+          e instanceof ApiError && e.status === 404
+            ? "Only the vault's owner can delete it. To stop syncing it on this device, use Unlink instead."
+            : `Couldn't reach the server: ${e instanceof Error ? e.message : String(e)}`
+        );
+        const buttons = this.contentEl.createDiv({ cls: "modal-button-container" });
+        buttons.createEl("button", { text: "Close" }).onclick = () => this.close();
+      }
+    );
+  }
+
+  private renderConfirm(preview: VaultDeletionPreview): void {
+    const el = this.contentEl;
+    const files = `${preview.files} file${preview.files === 1 ? "" : "s"}, ${formatBytes(preview.size)}`;
+    el.createEl("p", { text: `The cloud copy holds ${files}. Deleting erases from our servers, for good:` });
+    const list = el.createEl("ul");
+    list.createEl("li", { text: "every file of this vault and its whole version history" });
+    if (preview.published_sites > 0) {
+      list.createEl("li", { text: `${preview.published_sites} published site${preview.published_sites === 1 ? "" : "s"} — the links stop working` });
+    }
+    if (preview.collaborators > 0) {
+      list.createEl("li", { text: `access for ${preview.collaborators} collaborator${preview.collaborators === 1 ? "" : "s"} — they are notified` });
+    }
+    el.createEl("p", {
+      text: "Notes on this device are not touched. Your other devices stop syncing this vault. This can't be undone.",
+    });
+
+    el.createEl("p", { text: `Type the vault's name — ${preview.name} — to confirm:` });
+    const input = el.createEl("input", { type: "text", cls: "obsync-confirm-name", attr: { placeholder: preview.name, autocomplete: "off" } });
+
+    const buttons = el.createDiv({ cls: "modal-button-container" });
+    const del = buttons.createEl("button", { text: "Delete forever", cls: "mod-warning" });
+    del.disabled = true;
+    input.oninput = () => {
+      del.disabled = input.value.trim() !== preview.name;
+    };
+    del.onclick = async () => {
+      del.disabled = true;
+      input.disabled = true;
+      try {
+        await this.plugin.api.deleteVault(this.vaultId, input.value.trim());
+      } catch (e) {
+        del.disabled = false;
+        input.disabled = false;
+        new Notice(`Syncian: couldn't delete the vault — ${e instanceof Error ? e.message : String(e)}`, 10_000);
+        return;
+      }
+      await this.plugin.forgetDeletedVault();
+      this.close();
+      this.onDeleted();
+      new Notice(`Syncian: "${preview.name}" was deleted from the cloud. Your notes on this device are untouched.`, 10_000);
+    };
+    buttons.createEl("button", { text: "Cancel" }).onclick = () => this.close();
+    input.focus();
   }
 
   onClose(): void {
