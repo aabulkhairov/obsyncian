@@ -528,6 +528,17 @@ export default class ObsyncPlugin extends Plugin {
   // on this device. Settings then shows the link screen, where creating a
   // vault uploads the notes from here. Said once, not on every cycle.
   private async vaultGone(): Promise<void> {
+    await this.forgetDeletedVault();
+    new Notice(
+      "Syncian: the cloud copy of this vault no longer exists — it was deleted, or removed after the plan ended. " +
+        "Your notes on this device are untouched. To sync again, open Settings → Syncian and create the vault again: your notes upload from here.",
+      0
+    );
+  }
+
+  // Unlinks a vault whose cloud copy is gone — deleted here from settings,
+  // or elsewhere (see vaultGone). Notes on this device are never touched.
+  async forgetDeletedVault(): Promise<void> {
     this.signal.stop();
     this.settings.needsPassphrase = false;
     this.settings.vaultId = "";
@@ -537,11 +548,6 @@ export default class ObsyncPlugin extends Plugin {
     await this.savePersisted();
     this.setStatus("cloud copy removed — your notes are safe here");
     this.refreshViews();
-    new Notice(
-      "Syncian: the cloud copy of this vault no longer exists — it was deleted, or removed after the plan ended. " +
-        "Your notes on this device are untouched. To sync again, open Settings → Syncian and create the vault again: your notes upload from here.",
-      0
-    );
   }
 
   // The server stopped accepting this device's login. Log out the same way

@@ -354,3 +354,8 @@
   padding: var(--size-4-2) 0;
   cursor: pointer;
 }
+
+/* "Delete from the cloud": the field where the vault's name is typed. */
+.obsync-confirm-name {
+  width: 100%;
+}

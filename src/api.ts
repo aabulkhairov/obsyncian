@@ -61,6 +61,14 @@ export interface CommitPayload {
   deleted?: boolean;
 }
 
+export interface VaultDeletionPreview {
+  name: string;
+  files: number;
+  size: number;
+  collaborators: number;
+  published_sites: number;
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -314,6 +322,19 @@ export class ApiClient {
 
   createVault(name: string, keyCheck?: string): Promise<VaultInfo> {
     return this.req("POST", "/v1/vaults", { name, key_check: keyCheck });
+  }
+
+  // What deleting the vault would erase. 404 when this account doesn't own
+  // it: only the owner can delete a shared vault.
+  vaultDeletionPreview(vaultId: string): Promise<VaultDeletionPreview> {
+    return this.req("GET", `/v1/vaults/${vaultId}/deletion_preview`);
+  }
+
+  // Erases the vault and all its files and history from the server. The
+  // server refuses (confirm_name_mismatch) unless confirmName is the
+  // vault's exact name.
+  deleteVault(vaultId: string, confirmName: string): Promise<void> {
+    return this.req("DELETE", `/v1/vaults/${vaultId}`, { confirm_name: confirmName });
   }
 
   // `fresh`: this device has nothing yet, so the server may leave out files
