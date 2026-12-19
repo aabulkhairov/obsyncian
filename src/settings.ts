@@ -493,8 +493,11 @@ export class ObsyncSettingTab extends PluginSettingTab {
         // configDir rather than a hardcoded folder name — the config folder
         // is user-configurable and this string is shown to them.
         `Syncs your ${this.app.vault.configDir} folder (plugins, themes, snippets, settings) across your devices through the same end-to-end encryption. ` +
+        "Only the settings folder this device uses is synced: another device that keeps its settings in a differently named folder " +
+        "(Obsidian's “Override config folder”) is skipped, and other hidden folders such as .trash are never synced. " +
         "Off by default — desktop-only plugins may not work on mobile, and window layout is not synced. " +
-        "Your Obsyncian login and passphrase are never uploaded. Turn it on across all your devices for best results."
+        "Your Obsyncian login and passphrase are never uploaded. Turn it on across all your devices for best results. " +
+        "It takes effect right away, but Obsidian loads changed plugins and themes only after a restart."
       )
       .addToggle((toggle) =>
         toggle.setValue(s.syncPlugins).onChange(async (value) => {

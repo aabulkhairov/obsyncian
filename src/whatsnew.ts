@@ -10,6 +10,15 @@ export interface ReleaseNote {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.59",
+    notes: [
+      "### 🔄 Restart reminder for synced plugins & settings",
+      "When plugins, themes or settings arrive from another device, Syncian now tells you that Obsidian only loads them after a restart (or after reloading the plugin).",
+      "### 📖 A clearer “Synchronize plugins & settings”",
+      "The option now says what it covers: the settings folder this device uses. A device with a differently named settings folder is skipped, and hidden folders like `.trash` are never synced.",
+    ].join("\n"),
+  },
+  {
     version: "1.0.58",
     notes: [
       "### 🪟 Names Windows can't hold are skipped, not failed",

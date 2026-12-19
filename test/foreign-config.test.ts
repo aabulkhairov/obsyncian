@@ -61,3 +61,24 @@ describe("another device's settings folder", () => {
     expect(b.config.readText(".obsidian/appearance.json")).toBe('{"theme":"dark"}');
   });
 });
+
+describe("settings arriving from another device", () => {
+  it("are counted, so the person is told that Obsidian needs a restart to use them", async () => {
+    const server = new FakeApi();
+    const a = makeClient(server);
+    const b = makeClient(server);
+    a.flags.syncConfig = true;
+    b.flags.syncConfig = true;
+    a.config.put(".obsidian/appearance.json", '{"theme":"dark"}');
+    a.config.put(".obsidian/plugins/calendar/main.js", "//");
+    await a.engine.sync();
+
+    const first = await b.engine.sync();
+    expect(first?.configApplied).toBe(2);
+    expect((await b.engine.sync())?.configApplied).toBe(0);
+
+    a.vault.write("Note.md", "notes are not settings");
+    await a.engine.sync();
+    expect((await b.engine.sync())?.configApplied).toBe(0);
+  });
+});

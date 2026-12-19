@@ -127,6 +127,9 @@ export interface SyncReport {
   reportable: string[];
   // What failed this cycle, classified (see diagnose.ts).
   problems: Problem[];
+  // Plugin, theme and settings files written here from another device this
+  // cycle. Obsidian doesn't pick those up on its own.
+  configApplied: number;
   // Files whose push lost a race to another device (version_conflict,
   // path_taken). Not errors: the next cycle pulls the other side, merges and
   // pushes again.
@@ -492,7 +495,7 @@ export class SyncEngine {
   async sync(): Promise<SyncReport | null> {
     if (this.running) return null;
     this.running = true;
-    const report: SyncReport = { pulled: 0, pushed: 0, deletedLocal: 0, deletedRemote: 0, conflicts: 0, merged: 0, renamed: 0, errors: [], reportable: [], problems: [], deferred: [], unwritablePaths: [], caseClashes: [], quotaBlocked: false, paymentRequired: false, vaultGone: false, heldDeletions: 0, interrupted: 0, offline: false, signedOut: false, vaultFrozen: false, vaultReplaced: null };
+    const report: SyncReport = { pulled: 0, pushed: 0, deletedLocal: 0, deletedRemote: 0, conflicts: 0, merged: 0, renamed: 0, errors: [], reportable: [], problems: [], configApplied: 0, deferred: [], unwritablePaths: [], caseClashes: [], quotaBlocked: false, paymentRequired: false, vaultGone: false, heldDeletions: 0, interrupted: 0, offline: false, signedOut: false, vaultFrozen: false, vaultReplaced: null };
     this.interruptedIds.clear();
     const decision = this.heldDecision;
     this.heldDecision = null;
@@ -1284,6 +1287,7 @@ export class SyncEngine {
         });
         await this.saveConfigBase(change.file_id, path, plaintext);
         report.merged++;
+        report.configApplied++;
         return;
       }
       if (locallyModified && !isBundledCodePath(path)) {
@@ -1312,6 +1316,7 @@ export class SyncEngine {
     });
     await this.saveConfigBase(change.file_id, path, plaintext);
     report.pulled++;
+    report.configApplied++;
   }
 
   // Shadow base for settings JSON only — the one kind of config file that

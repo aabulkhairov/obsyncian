@@ -374,6 +374,13 @@ export default class ObsyncPlugin extends Plugin {
         if (due) this.reportError("connectivity", due);
         await this.savePersisted();
       }
+      if (report?.configApplied) {
+        new Notice(
+          `Syncian: ${report.configApplied} plugin/settings file(s) were updated from another device. ` +
+          "Obsidian doesn't load changed plugins or themes on its own: restart it (or reload the plugin) to use them.",
+          15_000
+        );
+      }
       if (report?.errors.length) console.warn("[obsync] sync errors:", report.errors);
       if (report?.errors.length || report?.problems.length) {
         this.reportError("sync", report.reportable.slice(0, 5).join("\n") || `${report.problems.length} file(s) skipped on this device`, summarize(report.problems));
@@ -447,7 +454,7 @@ export default class ObsyncPlugin extends Plugin {
       }
       this.pendingSyncErrorStreak++;
       console.error("[obsync] sync failed:", e);
-      this.lastReport = { pulled: 0, pushed: 0, deletedLocal: 0, deletedRemote: 0, conflicts: 0, merged: 0, renamed: 0, errors: [String(e)], reportable: [String(e)], problems: [], deferred: [], unwritablePaths: [], caseClashes: [], quotaBlocked: false, paymentRequired: false, vaultGone: false, heldDeletions: 0, interrupted: 0, offline: false, signedOut: false, vaultFrozen: false, vaultReplaced: null };
+      this.lastReport = { pulled: 0, pushed: 0, deletedLocal: 0, deletedRemote: 0, conflicts: 0, merged: 0, renamed: 0, errors: [String(e)], reportable: [String(e)], problems: [], configApplied: 0, deferred: [], unwritablePaths: [], caseClashes: [], quotaBlocked: false, paymentRequired: false, vaultGone: false, heldDeletions: 0, interrupted: 0, offline: false, signedOut: false, vaultFrozen: false, vaultReplaced: null };
       this.lastReportAt = Date.now();
       // The first frames say where an unexpected failure (a TypeError, not
       // a refusal from the server) came from; file names never appear in them.
