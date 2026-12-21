@@ -10,6 +10,13 @@ export interface ReleaseNote {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.60",
+    notes: [
+      "### 🌙 Mermaid diagrams visible on dark published sites",
+      "On a published site's dark theme, a diagram drawn by newer Obsidian came out with black arrows and light boxes: nothing to read. Diagrams now carry their own colours for the light and the dark theme. Press **Update publication** to redraw the diagrams already on your site.",
+    ].join("\n"),
+  },
+  {
     version: "1.0.59",
     notes: [
       "### 🔄 Restart reminder for synced plugins & settings",

@@ -126,7 +126,7 @@ export function mermaidConfig(theme: "light" | "dark"): Record<string, unknown> 
   };
 }
 
-// Lines, arrowheads and edge labels in the reader's palette, whatever config
+// The diagram's colours in the reader's palette, whatever config
 // Mermaid ended up drawing with. Obsidian's own Mermaid setup can win over
 // ours, and its light-mode lines (near black) vanish on the dark site. Added
 // as a stylesheet inside the SVG, scoped to its id; lines the author coloured
@@ -139,7 +139,16 @@ export function withReaderLineColors(svg: string, theme: "light" | "dark"): stri
   const scope = id ? `#${id}` : "svg";
   const p = PALETTES[theme];
   const all = (selectors: string[]) => selectors.map((s) => `${scope} ${s}`).join(", ");
-  const css =
+  // Newer Obsidian draws diagrams itself (class "pele"): no Mermaid classes to
+  // restyle, only custom properties with near-black / near-white fallbacks
+  // (line #1f1f1f, node fill #f3f3f3, label background #fff), which the page
+  // would normally set. An SVG shown as an <img> has no page around it, so the
+  // fallbacks won: the dark variant came out with black arrows on the dark
+  // site. Set them on the diagram itself, in the reader's palette.
+  const vars =
+    `${scope} { --pele-bg: ${p.bg}; --pele-fg: ${p.body}; --pele-muted: ${p.muted}; --pele-line: ${p.muted};` +
+    ` --pele-surface: ${p.code}; --pele-surface-alt: ${p.soft}; --pele-border: ${p.muted}; --pele-accent: ${p.accent}; }`;
+  const css = vars +
     `${all([".flowchart-link:not([style*='stroke:'])", ".edgePath .path:not([style*='stroke:'])", "path.relation", ".messageLine0", ".messageLine1", ".transition"])}` +
     ` { stroke: ${p.muted} !important; }` +
     `${all([".arrowheadPath", ".arrowMarkerPath", "marker.flowchart-v2 path", "#arrowhead path"])}` +

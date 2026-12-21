@@ -61,6 +61,22 @@ describe("mermaid blocks", () => {
     expect(withReaderLineColors(raw, "light")).toContain("stroke: #6c6d76 !important");
     expect(withReaderLineColors("<div/>", "dark")).toBe("<div/>");
   });
+
+  it("themes a diagram drawn by Obsidian's own renderer, whose colours are custom properties with fallbacks", () => {
+    // What Obsidian drew for a published flowchart: edges, arrowheads and node
+    // fills take var(--pele-*, fallback), the fallbacks being near black / white.
+    const raw = '<svg class="pele pele-flowchart" id="obsyncian-publish-dark-ybk" viewBox="0 0 10 10" fill="var(--_fg)">' +
+      '<g style=";--_bg:var(--pele-bg,#fff);--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_b:var(--pele-border,#8a8a8a)">' +
+      '<g class="pele-edges" stroke="var(--_l)"><path d="M0,0L9,9"/></g>' +
+      '<g class="pele-node"><rect fill="var(--_s)" stroke="var(--_b)"/></g></g></svg>';
+    const dark = withReaderLineColors(raw, "dark");
+    expect(dark).toContain("#obsyncian-publish-dark-ybk { --pele-bg: #141418; --pele-fg: #c8c8d1; --pele-muted: #8d8e97; --pele-line: #8d8e97;");
+    expect(dark).toContain("--pele-surface: #1b1b21;");
+    // The variables sit on the svg itself, above the group that reads them, so they are inherited.
+    expect(dark.indexOf("<style>")).toBeGreaterThan(dark.indexOf("<g style="));
+    expect(dark.indexOf("<g style=")).toBeGreaterThan(dark.indexOf("<svg"));
+    expect(withReaderLineColors(raw, "light")).toContain("--pele-line: #6c6d76;");
+  });
 });
 
 describe("excalidraw boards", () => {
