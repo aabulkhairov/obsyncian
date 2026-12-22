@@ -8,7 +8,7 @@
 |---|---|
 | **What it is** | Hosted sync and backup, run by Obsyncian. Storage is included. |
 | **Price** | Lite $34.90 a year ($3.49 monthly) · Standard $48 a year ($5 monthly) · Plus $96 a year ($10 monthly) |
-| **Free plan** | None. New accounts get one 7-day free trial on Lite limits, no card needed. 14-day refund on any charge. |
+| **Free plan** | None. The first day is free on Lite limits, no card needed, and starts when you connect a vault. In Telegram you get 7 days instead for joining our channel. 14-day refund on any charge. |
 | **Lite** | 1 GB, 1 vault, files up to 25 MB |
 | **Standard** | 5 GB, 3 vaults, files up to 100 MB, share a vault with 5 people |
 | **Plus** | 20 GB, 20 vaults, files up to 250 MB, share a vault with 100 people |
@@ -64,7 +64,7 @@ Architecture: encrypted file bytes travel directly between your device and objec
 ## Disclosures (per Obsidian developer policies)
 
 - **Account required** for the plugin to function.
-- **Payment required.** There is no free plan. Syncing needs a paid plan (Lite, Standard or Plus) or the one-time 7-day trial. Plans are bought outside the plugin, by card on obsyncian.com or in crypto through our [Telegram bot](https://t.me/ObsyncianOfficialBot). When you exceed quota, sync stops accepting new data; existing data stays downloadable.
+- **Payment required.** There is no free plan. Syncing needs a paid plan (Lite, Standard or Plus) or the one-time free trial. Plans are bought outside the plugin, by card on obsyncian.com or in crypto through our [Telegram bot](https://t.me/ObsyncianOfficialBot). When you exceed quota, sync stops accepting new data; existing data stays downloadable.
 - **Network use.** The plugin talks to the Obsyncian API (`obsyncian.com` by default) for authentication and sync metadata, and transfers encrypted file data directly to Cloudflare R2 object storage via short-lived signed URLs. No other remote services are used.
 - **Server code.** This plugin is open source (MIT) — including all encryption code, which is auditable here. The server implementation is currently closed-source.
 - **Telemetry.** The plugin sends no telemetry. Server-side we keep operational records (account identity, request metadata, storage usage) as described in the [privacy policy](https://obsyncian.com/privacy).
