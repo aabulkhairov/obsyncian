@@ -535,7 +535,7 @@ export class ObsyncSettingTab extends PluginSettingTab {
 
     containerEl.createEl("p", {
       cls: "obsync-login-lead",
-      text: "Log in to sync this vault across your devices. Free for 7 days, no card needed.",
+      text: "Log in to sync this vault across your devices. The first day is free, no card needed.",
     });
     const tabs = containerEl.createDiv({ cls: "obsync-login-switch" });
     for (const [value, label] of [["telegram", "Telegram"], ["email", "Email"]] as const) {
