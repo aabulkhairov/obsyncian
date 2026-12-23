@@ -10,6 +10,13 @@ export interface ReleaseNote {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.62",
+    notes: [
+      "### ⏳ No more stuck on “pulling…” after a rename on another device",
+      "When a note or folder was renamed on another device, Syncian asked Obsidian to rename it here, and Obsidian could open its “Update links” question and wait for an answer, leaving the whole sync stuck. Syncian now renames it quietly and never touches the links in your other notes: the device that did the move has already sent them rewritten.",
+    ].join("\n"),
+  },
+  {
     version: "1.0.61",
     notes: [
       "### 📁 Moving a folder no longer brings the old one back",

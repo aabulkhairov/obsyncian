@@ -93,7 +93,9 @@ export class FakeApp {
   constructor() {
     this.vault = new FakeVault();
     this.fileManager = {
-      renameFile: async (file: TFile, newPath: string) => this.vault._rename(file.path, newPath),
+      // Real Obsidian opens a dialog here, or rewrites links in other notes: the
+      // sync must never ask it to.
+      renameFile: async (file: TFile) => { throw new Error(`fileManager.renameFile(${file.path}): the sync must use vault.rename`); },
       trashFile: async (file: TFile) => this.vault.trash(file, true),
     };
   }
@@ -164,6 +166,10 @@ export class FakeVault {
   async modifyBinary(file: TFile, data: ArrayBuffer): Promise<void> {
     if (!this.files.has(file.path)) throw new Error(`modifyBinary: no such file ${file.path}`);
     this.files.set(file.path, { bytes: new Uint8Array(data.slice(0)), mtime: tick() });
+  }
+
+  async rename(file: TFile, newPath: string): Promise<void> {
+    this._rename(file.path, newPath);
   }
 
   async trash(file: TFile, _system: boolean): Promise<void> {

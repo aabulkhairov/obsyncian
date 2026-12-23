@@ -1144,7 +1144,14 @@ export class SyncEngine {
       if (file instanceof TFile && (pure || !this.app.vault.getAbstractFileByPath(path))) {
         const from = entry.path;
         await this.ensureFolder(path);
-        await this.app.fileManager.renameFile(file, path);
+        // vault.rename, not fileManager.renameFile: that one rewrites links in
+        // other notes, and unless "Automatically update internal links" is on,
+        // opens a dialog ("Update links: Always update / Just once / Do not
+        // update") and waits for a person to answer it, which stalled the whole
+        // sync on "pulling…". The change we are applying already carries the
+        // other device's rewritten links; doing it again here made edits that
+        // clashed with them.
+        await this.app.vault.rename(file, path);
         this.noteOwnChange(from, null);
         this.noteOwnWrite(path);
       }
