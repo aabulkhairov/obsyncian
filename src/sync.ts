@@ -315,6 +315,11 @@ export async function pool<T>(items: T[], limit: number, work: (item: T) => Prom
 
 // Spellings that storage ignoring letter case (Windows, Android, a default
 // Mac) holds as one file.
+// Pairing a moved-and-changed note by similarity stops being cheap past this.
+const MAX_SIMILARITY_PAIRS = 250_000;
+const MIN_LINES_TO_PAIR = 4;
+const extensionOf = (path: string) => path.slice(path.lastIndexOf(".") + 1).toLowerCase();
+
 const foldCase = (path: string) => path.normalize("NFC").toLowerCase();
 
 // Thrown by applyRemoteChange when a change couldn't be applied for a reason
@@ -734,26 +739,90 @@ export class SyncEngine {
       else gone.set(entry.size, [[id, entry]]);
     }
     if (gone.size && this.state.renamesOk) {
+      const fresh: TFile[] = []; // not on the index and not an exact copy of anything that went missing
       for (const file of this.app.vault.getFiles()) {
         if (indexed.has(file.path) || isExcluded(file.path, excludes)) continue;
-        const { mtime, size } = file.stat;
+        const { size } = file.stat;
         const candidates = gone.get(size);
-        if (!candidates?.length) continue;
-        const hash = await sha256Hex(await this.app.vault.readBinary(file));
-        const at = candidates.findIndex(([, entry]) => entry.localHash === hash);
-        if (at < 0) continue;
-        const [[id, entry]] = candidates.splice(at, 1);
-        const serverPath = entry.serverPath ?? entry.serverSpelling ?? entry.path;
-        const { serverSpelling: _old, ...kept } = entry;
-        const moved: IndexEntry = { ...kept, path: file.path, mtime, size, serverPath };
-        if (serverPath === file.path) delete moved.serverPath; // moved back before we ever told anyone
-        this.updateEntry(id, moved);
+        const hash = candidates?.length ? await sha256Hex(await this.app.vault.readBinary(file)) : null;
+        const at = hash === null ? -1 : candidates!.findIndex(([, entry]) => entry.localHash === hash);
+        if (at < 0) {
+          fresh.push(file);
+          continue;
+        }
+        const [[id, entry]] = candidates!.splice(at, 1);
+        this.followMove(id, entry, file);
         indexed.add(file.path);
       }
+      await this.pairMovedAndEdited(gone, fresh, indexed);
     }
     this.standingRenames.clear();
     for (const [id, entry] of Object.entries(this.state.files)) {
       if (entry.serverPath !== undefined) this.standingRenames.set(entry.path, id);
+    }
+  }
+
+  // The entry follows its file to the file's new path and remembers where the
+  // server still has it.
+  private followMove(id: string, entry: IndexEntry, file: TFile): void {
+    const serverPath = entry.serverPath ?? entry.serverSpelling ?? entry.path;
+    const { serverSpelling: _old, ...kept } = entry;
+    const moved: IndexEntry = { ...kept, path: file.path, mtime: file.stat.mtime, size: file.stat.size, serverPath };
+    if (serverPath === file.path) delete moved.serverPath; // moved back before we ever told anyone
+    this.updateEntry(id, moved);
+  }
+
+  // A note moved AND changed: dragging a folder in Obsidian rewrites the links
+  // inside every note that points into it, so the moved files no longer match
+  // what we last synced byte for byte. Taken as a deletion plus new files, the
+  // other device's edits to the old notes win against the deletion and bring
+  // the old paths back next to the new ones. So: pair what is left by how many
+  // lines it still shares with the version we last synced (the shadow base),
+  // like git's rename detection. Only text notes, one for one, best match first.
+  private async pairMovedAndEdited(gone: Map<number, [string, IndexEntry][]>, fresh: TFile[], indexed: Set<string>): Promise<void> {
+    const lost = [...gone.values()].flat().filter(([, entry]) => isMergeablePath(entry.path));
+    const found = fresh.filter((file) => isMergeablePath(file.path));
+    if (!lost.length || !found.length || lost.length * found.length > MAX_SIMILARITY_PAIRS) return;
+
+    const linesOf = (text: string) => new Set(text.split("\n").map((line) => line.trim()).filter(Boolean));
+    const was = new Map<string, Set<string>>();
+    for (const [id] of lost) {
+      const bytes = await this.base.read(id);
+      const text = bytes && tryDecodeUtf8(bytes);
+      if (text) was.set(id, linesOf(text));
+    }
+    const now = new Map<string, Set<string>>();
+    for (const file of found) {
+      const text = tryDecodeUtf8(await this.app.vault.readBinary(file));
+      if (text) now.set(file.path, linesOf(text));
+    }
+
+    const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1).toLowerCase();
+    const pairs: { score: number; id: string; entry: IndexEntry; file: TFile }[] = [];
+    for (const [id, entry] of lost) {
+      const before = was.get(id);
+      if (!before) continue;
+      for (const file of found) {
+        const after = now.get(file.path);
+        if (!after || extensionOf(file.path) !== extensionOf(entry.path)) continue;
+        let shared = 0;
+        for (const line of before) if (after.has(line)) shared++;
+        const score = shared / (before.size + after.size - shared || 1);
+        const sameName = nameOf(file.path) === nameOf(entry.path);
+        // The same name in another folder needs less in common; a stranger
+        // needs most of it. Tiny notes say too little to go by.
+        const small = Math.max(before.size, after.size) < MIN_LINES_TO_PAIR;
+        if (score >= (small ? (sameName ? 0.5 : 2) : sameName ? 0.4 : 0.65)) pairs.push({ score, id, entry, file });
+      }
+    }
+    pairs.sort((a, b) => b.score - a.score);
+    const taken = new Set<string>();
+    for (const { id, entry, file } of pairs) {
+      if (taken.has(id) || taken.has(file.path) || indexed.has(file.path)) continue;
+      taken.add(id);
+      taken.add(file.path);
+      this.followMove(id, entry, file);
+      indexed.add(file.path);
     }
   }
 

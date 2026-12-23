@@ -10,6 +10,13 @@ export interface ReleaseNote {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.61",
+    notes: [
+      "### 📁 Moving a folder no longer brings the old one back",
+      "Dragging a folder in Obsidian rewrites the links inside the notes that point into it, so Syncian used to see the moved notes as brand new ones. If another device had edited the old notes in the meantime, the old paths came back next to the new ones. Syncian now recognises a note that was moved and changed, keeps it as the same note, and merges the other device's edits into it.",
+    ].join("\n"),
+  },
+  {
     version: "1.0.60",
     notes: [
       "### 🌙 Mermaid diagrams visible on dark published sites",
