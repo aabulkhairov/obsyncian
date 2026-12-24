@@ -4,6 +4,8 @@
 
 **Syncian is a paid, managed sync service for your vault: one always-on encrypted copy that every device syncs against.** You install the plugin, enter a login code and set a passphrase. There is no storage bucket, server or Git repository to set up, and you don't need a Dropbox, S3 or WebDAV account.
 
+**Pay by card, or in crypto (USDT, TON and other coins) for 6 months or a year.** Single files can be up to 25 MB on Lite, 100 MB on Standard and 250 MB on Plus.
+
 | | |
 |---|---|
 | **What it is** | Hosted sync and backup, run by Obsyncian. Storage is included. |
@@ -14,16 +16,16 @@
 | **Plus** | 20 GB, 20 vaults, files up to 250 MB, share a vault with 100 people |
 | **Encryption** | AES-256-GCM on your device, contents and file names, once you set a passphrase |
 | **Platforms** | Windows, macOS, Linux, iOS, Android. Mobile syncs while the app is open. |
-| **Payment** | Card on obsyncian.com, or crypto through the Telegram bot |
+| **Payment** | Card on obsyncian.com, or USDT, TON and other coins through Crypto Bot in Telegram. Crypto is a one-off invoice for 6 months ($18.90, $27 or $54) or a year, and never renews by itself. |
 | **Version history** | Replaced versions are kept on the server for 30 days. There is no in-app restore screen yet. |
 
-Prices as of December 2026; the current ones are on [obsyncian.com](https://obsyncian.com/#pricing).
+Prices as of December 2026; the current ones are on the [pricing page](https://obsyncian.com/pricing).
 
 **Who it's for:** people who want their vault on a phone and a computer without running anything themselves, at a lower price per GB than the official Sync, or who can't pay for the official Sync with their card.
 
 **Who should pick something else:** if you need to browse and restore old versions of a note from inside the app, or want first-party support, use the official Obsidian Sync. If you want free and don't mind setup, Syncthing, Remotely Save and Self-hosted LiveSync all work.
 
-**[Website](https://obsyncian.com)** · **[Telegram bot](https://t.me/ObsyncianOfficialBot)** · **[Pricing](https://obsyncian.com/#pricing)** · **[How encryption works](https://obsyncian.com/encryption)** · **[Privacy policy](https://obsyncian.com/privacy)**
+**[Website](https://obsyncian.com)** · **[Telegram bot](https://t.me/ObsyncianOfficialBot)** · **[Pricing](https://obsyncian.com/pricing)** · **[How encryption works](https://obsyncian.com/encryption)** · **[Privacy policy](https://obsyncian.com/privacy)**
 
 ---
 
@@ -39,7 +41,7 @@ Prices as of December 2026; the current ones are on [obsyncian.com](https://obsy
 
 👥 **Share a vault** (paid plans): invite someone right from the Telegram bot — they accept with one tap and the vault appears in their plugin as "@you — Vault name". Revoke access just as easily.
 
-💳 **Payment that works where you live.** Pay by card on obsyncian.com, or in USDT and other cryptocurrencies through Telegram's Crypto Bot.
+💳 **Payment that works where you live.** Pay by card on obsyncian.com, monthly or yearly, or in USDT and other cryptocurrencies through Telegram's Crypto Bot, for 6 months or a year.
 
 ## Getting started
 

@@ -3,7 +3,7 @@
   "name": "Syncian",
   "version": "1.0.62",
   "minAppVersion": "1.8.7",
-  "description": "Managed end-to-end encrypted vault sync for desktop and mobile. No storage bucket or server to set up. Requires a paid Obsyncian plan; 7-day free trial, no card needed.",
+  "description": "Managed end-to-end encrypted vault sync for desktop and mobile. No storage bucket or server to set up. Files up to 25, 100 or 250 MB by plan. Requires a paid Obsyncian plan, by card or crypto; first day free, no card needed.",
   "author": "Almas Abulkhairov",
   "authorUrl": "https://obsyncian.com",
   "isDesktopOnly": false
