@@ -206,12 +206,19 @@ function blobTimeout(bytes: number): number {
 const TRANSIENT_STATUSES = new Set([429, 500, 502, 503, 504]);
 export const TRANSIENT_RETRY_DELAYS_MS = [1000, 3000];
 
+// Our own API's reads get the same treatment for a gateway error: the proxy in
+// front of the server now and then answers 502 for one request that never
+// reached the server, and that alone used to fail the whole sync. Not 429 or
+// 500 (the server's own answers, which asking again doesn't improve), and
+// never a write: a gateway error doesn't say whether the write went through.
+const GATEWAY_STATUSES = new Set([502, 503, 504]);
+
 export async function retryTransient<T extends { status: number }>(
-  send: () => Promise<T>, delaysMs: number[] = TRANSIENT_RETRY_DELAYS_MS
+  send: () => Promise<T>, delaysMs: number[] = TRANSIENT_RETRY_DELAYS_MS, transient: ReadonlySet<number> = TRANSIENT_STATUSES
 ): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     const res = await send();
-    if (!TRANSIENT_STATUSES.has(res.status) || attempt >= delaysMs.length) return res;
+    if (!transient.has(res.status) || attempt >= delaysMs.length) return res;
     await new Promise((resolve) => window.setTimeout(resolve, delaysMs[attempt]));
   }
 }
@@ -468,7 +475,7 @@ export class ApiClient {
   }
 
   private async send<T>(base: string, method: string, path: string, body: unknown, auth: boolean, timeoutMs: number): Promise<T> {
-    const res = await withTimeout(
+    const request = () => withTimeout(
       requestUrl({
         url: base + path,
         method,
@@ -480,6 +487,7 @@ export class ApiClient {
       timeoutMs,
       `${method} ${path.split("?")[0]}`
     );
+    const res = method === "GET" ? await retryTransient(request, TRANSIENT_RETRY_DELAYS_MS, GATEWAY_STATUSES) : await request();
     if (res.status >= 400) {
       let code = "http_error";
       let message = `HTTP ${res.status}`;

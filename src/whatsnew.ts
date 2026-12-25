@@ -10,6 +10,13 @@ export interface ReleaseNote {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.63",
+    notes: [
+      "### 📶 A brief network hiccup no longer fails a sync",
+      "When something between your device and our server answers a request for changes with a momentary error, Syncian now asks again after a second or two instead of reporting that the sync failed.",
+    ].join("\n"),
+  },
+  {
     version: "1.0.62",
     notes: [
       "### ⏳ No more stuck on “pulling…” after a rename on another device",
