@@ -113,7 +113,7 @@
   font-family: var(--font-monospace);
   font-size: var(--font-smallest);
   color: var(--text-muted);
-  word-break: break-all;
+  overflow-wrap: anywhere;
   padding: var(--size-2-1) 0;
 }
 

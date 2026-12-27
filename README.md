@@ -16,6 +16,7 @@
 | **Plus** | 20 GB, 20 vaults, files up to 250 MB, share a vault with 100 people |
 | **Encryption** | AES-256-GCM on your device, contents and file names, once you set a passphrase |
 | **Platforms** | Windows, macOS, Linux, iOS, Android. Mobile syncs while the app is open. |
+| **Languages** | English, Russian, German and French, following Obsidian's own language setting |
 | **Payment** | Card on obsyncian.com, or USDT, TON and other coins through Crypto Bot in Telegram. Crypto is a one-off invoice for 6 months ($18.90, $27 or $54) or a year, and never renews by itself. |
 | **Version history** | Replaced versions are kept on the server for 30 days. There is no in-app restore screen yet. |
 

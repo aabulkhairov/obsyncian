@@ -1,4 +1,5 @@
 import { ItemView, WorkspaceLeaf, setIcon } from "obsidian";
+import { t } from "./i18n";
 import type ObsyncPlugin from "./main";
 import { PublishSettingsSection } from "./publishview";
 
@@ -45,20 +46,20 @@ export class PublishPanelView extends ItemView {
 
     const s = this.plugin.settings;
     if (!s.apiToken || !s.vaultId) {
-      el.createEl("p", { cls: "setting-item-description", text: "Log in and pick a vault in Settings → Syncian to publish notes." });
+      el.createEl("p", { cls: "setting-item-description", text: t("Log in and pick a vault in Settings → Syncian to publish notes.") });
       return;
     }
 
     const bar = el.createDiv({ cls: "obsync-publish-panel-bar" });
-    const reload = bar.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Refresh" } });
+    const reload = bar.createEl("button", { cls: "clickable-icon", attr: { "aria-label": t("Refresh") } });
     setIcon(reload, "refresh-cw");
     reload.onclick = () => this.refresh();
 
     this.section.display(el);
     const availability = this.section.availability;
-    if (availability === "loading") el.createEl("p", { cls: "setting-item-description", text: "Loading your sites…" });
+    if (availability === "loading") el.createEl("p", { cls: "setting-item-description", text: t("Loading your sites…") });
     if (availability === "hidden") {
-      el.createEl("p", { cls: "setting-item-description", text: "Publish isn't available on your account yet." });
+      el.createEl("p", { cls: "setting-item-description", text: t("Publish isn't available on your account yet.") });
     }
   }
 }

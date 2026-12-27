@@ -16,6 +16,9 @@ export class Notice {
   constructor(public message?: string) {}
 }
 
+// The interface language; tests that need another use setLang from src/i18n.
+export const getLanguage = () => "en";
+
 export const Platform = { isMobile: false };
 
 // Mirrors Obsidian's normalizePath: forward slashes, collapse repeats, trim edges.

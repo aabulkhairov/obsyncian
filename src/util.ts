@@ -1,3 +1,5 @@
+import { localDecimal, t } from "./i18n";
+
 export function base64Encode(data: ArrayBuffer): string {
   const bytes = new Uint8Array(data);
   let binary = "";
@@ -69,15 +71,15 @@ export function windowsUnsafeName(path: string): boolean {
 }
 
 export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const units = ["KB", "MB", "GB", "TB"];
+  if (bytes < 1024) return `${bytes} ${t("B")}`;
+  const units = ["KB", "MB", "GB", "TB"] as const;
   let value = bytes / 1024;
   let i = 0;
   while (value >= 1024 && i < units.length - 1) {
     value /= 1024;
     i++;
   }
-  return `${value.toFixed(1)} ${units[i]}`;
+  return `${localDecimal(value.toFixed(1))} ${t(units[i])}`;
 }
 
 function pad(n: number): string {

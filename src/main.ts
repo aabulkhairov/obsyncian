@@ -8,6 +8,7 @@ import { DEFAULT_SETTINGS, ObsyncSettings, locationFromUrl, ObsyncSettingTab, SE
 import { redactPaths } from "./util";
 import { PassphraseGate } from "./passphrase";
 import { summarize, type ProblemSummary } from "./diagnose";
+import { errorText, t, tn } from "./i18n";
 import { ChangeSignal, LocalChanges } from "./signal";
 import { hostOf, noteConnectivity } from "./connectivity";
 import { SyncEngine, SyncReport, SyncState, adoptVaultState, emptySyncState } from "./sync";
@@ -85,7 +86,7 @@ export default class ObsyncPlugin extends Plugin {
         if (this.settings.serverUrl === url) return;
         this.settings.serverUrl = url;
         void this.savePersisted();
-        new Notice(`Syncian: obsyncian.com isn't reachable from this network, so this device now uses ${url}.`);
+        new Notice(`Syncian: ${t("obsyncian.com isn't reachable from this network, so this device now uses {url}.", { url })}`);
       },
       () => `${this.manifest.version}; ${platformString()}`,
       () => this.settings.serverLocation === "auto"
@@ -165,13 +166,13 @@ export default class ObsyncPlugin extends Plugin {
     });
 
     this.statusBarEl = this.addStatusBarItem();
-    this.setStatus(this.settings.paused ? "paused" : "idle");
+    this.setStatus(this.settings.paused ? t("paused") : t("idle"));
 
     this.addSettingTab(new ObsyncSettingTab(this.app, this));
 
     this.registerView(VIEW_TYPE_OBSYNC, (leaf) => new ObsyncStatusView(leaf, this));
-    this.addRibbonIcon("refresh-cw", "Syncian sync status", () => this.activateView());
-    this.addCommand({ id: "open-status", name: "Open sync status", callback: () => this.activateView() });
+    this.addRibbonIcon("refresh-cw", t("Syncian sync status"), () => this.activateView());
+    this.addCommand({ id: "open-status", name: t("Open sync status"), callback: () => this.activateView() });
 
     // Publish gets its own ribbon button and side panel. Hidden until the
     // server confirms Publish is open to this account (private beta).
@@ -180,7 +181,7 @@ export default class ObsyncPlugin extends Plugin {
     this.publishRibbonEl.hide();
     this.addCommand({
       id: "open-publish",
-      name: "Open Publish",
+      name: t("Open Publish"),
       checkCallback: (checking) => {
         if (!this.publishAvailable) return false;
         if (!checking) void this.activatePublishView();
@@ -188,11 +189,11 @@ export default class ObsyncPlugin extends Plugin {
       },
     });
 
-    this.addCommand({ id: "sync-now", name: "Sync now", callback: () => this.syncNow() });
-    this.addCommand({ id: "confirm-deletions", name: "Confirm held deletions", callback: () => this.resolveHeldDeletions("delete") });
-    this.addCommand({ id: "restore-missing", name: "Restore missing files from the server", callback: () => this.resolveHeldDeletions("restore") });
-    this.addCommand({ id: "toggle-pause", name: "Pause/resume sync", callback: () => this.togglePause() });
-    this.addCommand({ id: "whats-new", name: "What's new", callback: () => new WhatsNewModal(this, notesFor(this.manifest.version)).open() });
+    this.addCommand({ id: "sync-now", name: t("Sync now"), callback: () => this.syncNow() });
+    this.addCommand({ id: "confirm-deletions", name: t("Confirm held deletions"), callback: () => this.resolveHeldDeletions("delete") });
+    this.addCommand({ id: "restore-missing", name: t("Restore missing files from the server"), callback: () => this.resolveHeldDeletions("restore") });
+    this.addCommand({ id: "toggle-pause", name: t("Pause/resume sync"), callback: () => this.togglePause() });
+    this.addCommand({ id: "whats-new", name: t("What's new"), callback: () => new WhatsNewModal(this, notesFor(this.manifest.version)).open() });
 
     // onLayoutReady fires exactly once per Obsidian session — it used to bail
     // out here if not yet connected, which meant a device that installs the
@@ -295,7 +296,7 @@ export default class ObsyncPlugin extends Plugin {
   async syncNow(quiet = false) {
     if (!this.connected) {
       this.signal.stop();
-      if (!quiet) new Notice("Syncian: connect your account first (Settings → Syncian).");
+      if (!quiet) new Notice(`Syncian: ${t("connect your account first (Settings → Syncian).")}`);
       return;
     }
     this.signal.refresh();
@@ -303,16 +304,16 @@ export default class ObsyncPlugin extends Plugin {
     // became encrypted elsewhere waits for its passphrase. Neither is helped
     // by a sync started from outside.
     if (this.settings.encryption) {
-      if (!quiet) new Notice("Syncian: this vault is being encrypted — see Settings → Syncian.");
+      if (!quiet) new Notice(`Syncian: ${t("this vault is being encrypted — see Settings → Syncian.")}`);
       return;
     }
     if (quiet && this.passphraseGate.blocks(this.settings.passphrase ?? "")) {
-      this.setStatus("passphrase needed");
+      this.setStatus(t("passphrase needed"));
       return;
     }
     if (this.settings.needsPassphrase) {
-      if (!quiet) new Notice("Syncian: this vault is now end-to-end encrypted — enter its passphrase in Settings → Syncian.");
-      this.setStatus("passphrase needed");
+      if (!quiet) new Notice(`Syncian: ${t("this vault is now end-to-end encrypted — enter its passphrase in Settings → Syncian.")}`);
+      this.setStatus(t("passphrase needed"));
       return;
     }
     // Auto-sync is held when the user paused, when we're waiting on a storage
@@ -329,7 +330,7 @@ export default class ObsyncPlugin extends Plugin {
       // cycle finishes instead of waiting for the next file event or the
       // next interval tick, which could be minutes away.
       this.pendingSync = true;
-      if (!quiet) new Notice("Syncian: a sync is already running.");
+      if (!quiet) new Notice(`Syncian: ${t("a sync is already running.")}`);
       return;
     }
     // An explicit "Sync now" is a good moment to retry anything that hit a
@@ -343,7 +344,7 @@ export default class ObsyncPlugin extends Plugin {
       this.settings.paymentBlocked = false;
     }
     try {
-      this.setStatus("starting…");
+      this.setStatus(t("starting…"));
       const report = await this.engine.sync();
       if (report) {
         this.lastReport = report;
@@ -353,13 +354,15 @@ export default class ObsyncPlugin extends Plugin {
       // comes when the device is back online (see the "online" listener).
       this.pendingSyncErrorStreak = report?.errors.length ? this.pendingSyncErrorStreak + 1 : 0;
       if (!quiet && report) {
-        if (report.offline) new Notice("Syncian: no connection — will sync as soon as it's back.");
-        else new Notice(`Syncian: ↓${report.pulled} ↑${report.pushed}` +
-          (report.renamed ? `, ${report.renamed} renamed` : "") +
-          (report.merged ? `, ${report.merged} merged` : "") +
-          (report.conflicts ? `, ${report.conflicts} conflict(s)` : "") +
-          (report.interrupted ? `, ${report.interrupted} to finish when the connection is back` : "") +
-          (report.errors.length ? `, ${report.errors.length} error(s) — see console` : ""));
+        if (report.offline) new Notice(`Syncian: ${t("no connection — will sync as soon as it's back.")}`);
+        else new Notice(`Syncian: ${[
+          `↓${report.pulled} ↑${report.pushed}`,
+          report.renamed ? t("{n} renamed", { n: report.renamed }) : "",
+          report.merged ? t("{n} merged", { n: report.merged }) : "",
+          report.conflicts ? tn("{n} conflict|{n} conflicts", report.conflicts) : "",
+          report.interrupted ? t("{n} to finish when the connection is back", { n: report.interrupted }) : "",
+          report.errors.length ? tn("{n} error — see console|{n} errors — see console", report.errors.length) : "",
+        ].filter(Boolean).join(", ")}`);
       }
       if (report?.signedOut) {
         await this.signedOut();
@@ -376,8 +379,8 @@ export default class ObsyncPlugin extends Plugin {
       }
       if (report?.configApplied) {
         new Notice(
-          `Syncian: ${report.configApplied} plugin/settings file(s) were updated from another device. ` +
-          "Obsidian doesn't load changed plugins or themes on its own: restart it (or reload the plugin) to use them.",
+          `Syncian: ${tn("{n} plugin or settings file was updated from another device.|{n} plugin or settings files were updated from another device.", report.configApplied)} ` +
+          t("Obsidian doesn't load changed plugins or themes on its own: restart it (or reload the plugin) to use them."),
           15_000
         );
       }
@@ -399,7 +402,7 @@ export default class ObsyncPlugin extends Plugin {
           await this.savePersisted();
         }
         new Notice(
-          `Syncian: sync needs an active plan — paused. Choose one at ${hostOf(this.settings.serverUrl)}/account, then press “Sync now”. Your notes stay on this device.`,
+          `Syncian: ${t("sync needs an active plan — paused. Choose one at {url}, then press “Sync now”. Your notes stay on this device.", { url: `${hostOf(this.settings.serverUrl)}/account` })}`,
           10_000
         );
       }
@@ -409,18 +412,18 @@ export default class ObsyncPlugin extends Plugin {
       }
       if (report?.vaultFrozen) {
         if (!quiet || !this.frozenNotified) {
-          new Notice("Syncian: this vault is being encrypted on another device. Your changes here will sync once that's done.", 10_000);
+          new Notice(`Syncian: ${t("this vault is being encrypted on another device. Your changes here will sync once that's done.")}`, 10_000);
         }
         this.frozenNotified = true;
-        this.setStatus("waiting — vault being encrypted elsewhere");
+        this.setStatus(t("waiting — vault being encrypted elsewhere"));
       } else if (report) {
         this.frozenNotified = false;
       }
       const held = report?.heldDeletions ?? 0;
       if (held && (!quiet || held !== this.heldDeletionsNotified)) {
         new Notice(
-          `Syncian: ${held} synced files are missing from this device. Nothing was deleted on the server. ` +
-          "If you deleted them on purpose, run “Confirm held deletions”; to get them back, run “Restore missing files from the server” (command palette or the Syncian sidebar).",
+          `Syncian: ${tn("{n} synced file is missing from this device.|{n} synced files are missing from this device.", held)} ` +
+          t("Nothing was deleted on the server. If you deleted them on purpose, run “Confirm held deletions”; to get them back, run “Restore missing files from the server” (command palette or the Syncian sidebar)."),
           15_000
         );
       }
@@ -432,7 +435,7 @@ export default class ObsyncPlugin extends Plugin {
           await this.savePersisted();
         }
         new Notice(
-          "Syncian: storage full — sync paused. Free up space or upgrade, then press “Sync now” to resume.",
+          `Syncian: ${t("storage full — sync paused. Free up space or upgrade, then press “Sync now” to resume.")}`,
           10_000
         );
       }
@@ -441,12 +444,12 @@ export default class ObsyncPlugin extends Plugin {
         // Not a failure to retry every cycle: the person has to act.
         const first = !this.passphraseGate.active;
         this.passphraseGate.reject(this.settings.passphrase ?? "");
-        this.setStatus("passphrase needed");
+        this.setStatus(t("passphrase needed"));
         if (!quiet || first) {
           new Notice(
             e instanceof WrongPassphraseError
-              ? "Syncian: that passphrase doesn't open this vault. Check it in Settings → Syncian."
-              : "Syncian: this vault is encrypted — enter its passphrase in Settings → Syncian.",
+              ? `Syncian: ${t("that passphrase doesn't open this vault. Check it in Settings → Syncian.")}`
+              : `Syncian: ${t("this vault is encrypted — enter its passphrase in Settings → Syncian.")}`,
             10_000
           );
         }
@@ -460,11 +463,11 @@ export default class ObsyncPlugin extends Plugin {
       // a refusal from the server) came from; file names never appear in them.
       const where = e instanceof Error && !(e instanceof ApiError) ? `\n${(e.stack ?? "").split("\n").slice(1, 7).join("\n")}` : "";
       this.reportError("sync failed", String(e) + where);
-      if (!quiet) new Notice(`Syncian: sync failed — ${e}`);
+      if (!quiet) new Notice(`Syncian: ${t("sync failed — {error}", { error: errorText(e) })}`);
     } finally {
-      if (this.settings.paused) this.setStatus("paused");
-      else if (this.settings.paymentBlocked) this.setStatus("plan required — paused");
-      else if (this.settings.quotaBlocked) this.setStatus("storage full — paused");
+      if (this.settings.paused) this.setStatus(t("paused"));
+      else if (this.settings.paymentBlocked) this.setStatus(t("plan required — paused"));
+      else if (this.settings.quotaBlocked) this.setStatus(t("storage full — paused"));
       if (this.pendingSync) {
         this.pendingSync = false;
         if (this.pendingSyncErrorStreak > 0) {
@@ -492,7 +495,7 @@ export default class ObsyncPlugin extends Plugin {
   }
 
   resumeEncryption(): Promise<void> {
-    new Notice("Syncian: resuming the vault encryption.");
+    new Notice(`Syncian: ${t("resuming the vault encryption.")}`);
     return this.encryption.resume();
   }
 
@@ -526,7 +529,7 @@ export default class ObsyncPlugin extends Plugin {
     }
     this.settings.paymentBlocked = false;
     await this.savePersisted();
-    new Notice("Syncian: your plan is active — sync resumed.");
+    new Notice(`Syncian: ${t("your plan is active — sync resumed.")}`);
     void this.syncNow(true);
   }
 
@@ -537,8 +540,7 @@ export default class ObsyncPlugin extends Plugin {
   private async vaultGone(): Promise<void> {
     await this.forgetDeletedVault();
     new Notice(
-      "Syncian: the cloud copy of this vault no longer exists — it was deleted, or removed after the plan ended. " +
-        "Your notes on this device are untouched. To sync again, open Settings → Syncian and create the vault again: your notes upload from here.",
+      `Syncian: ${t("the cloud copy of this vault no longer exists — it was deleted, or removed after the plan ended. Your notes on this device are untouched. To sync again, open Settings → Syncian and create the vault again: your notes upload from here.")}`,
       0
     );
   }
@@ -553,7 +555,7 @@ export default class ObsyncPlugin extends Plugin {
     this.settings.vaultKeyCheck = "";
     this.invalidateCodec();
     await this.savePersisted();
-    this.setStatus("cloud copy removed — your notes are safe here");
+    this.setStatus(t("cloud copy removed — your notes are safe here"));
     this.refreshViews();
   }
 
@@ -570,10 +572,10 @@ export default class ObsyncPlugin extends Plugin {
     this.settings.vaultKeyCheck = "";
     this.invalidateCodec();
     await this.savePersisted();
-    this.setStatus("signed out — log in again");
+    this.setStatus(t("signed out — log in again"));
     this.refreshViews();
     new Notice(
-      "Syncian: this device was signed out of your Obsyncian account. Log in again in Settings → Syncian and pick your vault — sync carries on where it left off.",
+      `Syncian: ${t("this device was signed out of your Obsyncian account. Log in again in Settings → Syncian and pick your vault — sync carries on where it left off.")}`,
       0
     );
   }
@@ -629,11 +631,11 @@ export default class ObsyncPlugin extends Plugin {
     if (this.engine.busy) {
       this.refreshViews(); // pick up the new button label; status keeps streaming
     } else {
-      this.setStatus(this.settings.paused ? "paused" : "idle");
+      this.setStatus(this.settings.paused ? t("paused") : t("idle"));
     }
     new Notice(this.settings.paused
-      ? "Syncian: sync paused — auto-sync is off until you resume."
-      : "Syncian: sync resumed.");
+      ? `Syncian: ${t("sync paused — auto-sync is off until you resume.")}`
+      : `Syncian: ${t("sync resumed.")}`);
     if (!this.settings.paused) void this.syncNow(true);
   }
 
@@ -786,7 +788,7 @@ export default class ObsyncPlugin extends Plugin {
   // Once per session: a notice, the sidebar box (see view.ts), and one line
   // to the error channel so support sees it without asking.
   private warnSecondSync() {
-    new Notice(`Syncian: ${SECOND_SYNC_TITLE.toLowerCase()}. ${SECOND_SYNC_TEXT}`, 30_000);
+    new Notice(`Syncian: ${t(SECOND_SYNC_TITLE)}. ${t(SECOND_SYNC_TEXT)}`, 30_000);
     this.reportError("sync", "data.json was last written by another install: a second sync tool is copying the plugin's state between devices");
     this.refreshViews();
   }
