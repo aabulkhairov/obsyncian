@@ -3,6 +3,7 @@ import { ApiClient, ApiError, ChangeRecord, CommitPayload, type VaultInfo, vault
 import { Codec } from "./codec";
 import { ConfigStore } from "./configstore";
 import { CryptoCodec, makeKeyCheck, unlock } from "./crypto";
+import { errorText, t } from "./i18n";
 import type { ObsyncSettings } from "./settings";
 import { IndexEntry, SyncReport, SyncState, moveStateToVault } from "./sync";
 import { sha256Hex } from "./util";
@@ -277,7 +278,7 @@ export class VaultEncryption {
     if (current.encrypting) throw new Error("this vault is already being encrypted from another device.");
 
     await this.idle();
-    h.status("encrypting: syncing first…");
+    h.status(t("encrypting: syncing first…"));
     const before = await h.engine.sync();
     if (before?.paymentRequired) throw new Error("sync needs an active plan first.");
 
@@ -308,7 +309,7 @@ export class VaultEncryption {
     }
     settings.encryption = null;
     await h.save();
-    h.notice("Syncian: encryption cancelled. The vault is unchanged.");
+    h.notice(`Syncian: ${t("encryption cancelled. The vault is unchanged.")}`);
     h.changed();
     h.syncAfter();
   }
@@ -325,7 +326,7 @@ export class VaultEncryption {
         await this.idle();
         // The source is frozen now; one more pull picks up anything another
         // device saved just before that. Its pushes are refused, harmlessly.
-        h.status("encrypting: catching up…");
+        h.status(t("encrypting: catching up…"));
         await h.engine.sync();
 
         const source = await h.resolveCodec();
@@ -336,7 +337,7 @@ export class VaultEncryption {
           onProgress: (done, total) => {
             job.done = done;
             job.total = total;
-            h.status(`encrypting ${done}/${total}`);
+            h.status(t("encrypting {done}/{total}", { done, total }));
           },
         });
 
@@ -353,7 +354,7 @@ export class VaultEncryption {
         await h.save();
       }
 
-      h.status("encrypting: switching over…");
+      h.status(t("encrypting: switching over…"));
       try {
         await h.api.finishEncryption(job.sourceVaultId);
       } catch (e) {
@@ -362,13 +363,14 @@ export class VaultEncryption {
       }
       settings.encryption = null;
       await h.save();
-      h.notice(`Syncian: “${job.targetName}” is now end-to-end encrypted. Enter the same passphrase on your other devices.`, 15_000);
+      h.notice(`Syncian: ${t("“{name}” is now end-to-end encrypted. Enter the same passphrase on your other devices.", { name: job.targetName })}`, 15_000);
     } catch (e) {
-      job.error = e instanceof Error ? e.message : String(e);
+      job.error = errorText(e);
       await h.save();
-      h.status("encryption paused");
-      h.notice(`Syncian: encryption paused — ${job.error} Resume or cancel it in Settings → Syncian.`, 15_000);
-      h.reportError("encrypt", job.error);
+      h.status(t("encryption paused"));
+      h.notice(`Syncian: ${t("encryption paused — {error} Resume or cancel it in Settings → Syncian.", { error: job.error })}`, 15_000);
+      // Reports stay in English, whatever the person is shown.
+      h.reportError("encrypt", e instanceof Error ? e.message : String(e));
     } finally {
       this.active = false;
       h.changed();
@@ -402,8 +404,8 @@ export class VaultEncryption {
       h.syncAfter();
       return;
     }
-    h.status("passphrase needed");
-    h.notice(`Syncian: “${settings.vaultName}” is now end-to-end encrypted. Enter its passphrase in Settings → Syncian to keep syncing.`, 15_000);
+    h.status(t("passphrase needed"));
+    h.notice(`Syncian: ${t("“{name}” is now end-to-end encrypted. Enter its passphrase in Settings → Syncian to keep syncing.", { name: settings.vaultName })}`, 15_000);
   }
 
   // From the "passphrase needed" prompt in settings. Throws if it's wrong.

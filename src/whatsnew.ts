@@ -1,14 +1,43 @@
 import { Component, MarkdownRenderer, Modal, Plugin, setIcon } from "obsidian";
+import { currentLang, t, type Lang } from "./i18n";
 
 export interface ReleaseNote {
   version: string;
   notes: string; // markdown
+  // The same in the other interface languages; one left out shows in English.
+  translations?: Partial<Record<Exclude<Lang, "en">, string>>;
+}
+
+export function notesText(entry: ReleaseNote): string {
+  const l = currentLang();
+  return (l !== "en" && entry.translations?.[l]) || entry.notes;
 }
 
 // Newest first. Add a new entry at the top for every release with
 // user-facing changes — that's the whole "changelog". Keep it short and
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
+  {
+    version: "1.0.64",
+    notes: [
+      "### 🌐 Syncian in Russian, German and French",
+      "Settings, the sidebar, commands and notices now follow Obsidian's own language. Nothing to switch on: if Obsidian is in Russian, German or French, so is Syncian. In any other language it stays in English.",
+    ].join("\n"),
+    translations: {
+      ru: [
+        "### 🌐 Syncian теперь на русском",
+        "Настройки, боковая панель, команды и уведомления показываются на языке самого Obsidian. Включать ничего не нужно. Кроме русского, появились немецкий и французский.",
+      ].join("\n"),
+      de: [
+        "### 🌐 Syncian jetzt auf Deutsch",
+        "Einstellungen, Seitenleiste, Befehle und Hinweise erscheinen in der Sprache von Obsidian. Du musst nichts einschalten. Neben Deutsch gibt es jetzt auch Russisch und Französisch.",
+      ].join("\n"),
+      fr: [
+        "### 🌐 Syncian est maintenant en français",
+        "Les paramètres, la barre latérale, les commandes et les notifications suivent la langue d'Obsidian. Il n'y a rien à activer. Le russe et l'allemand sont également disponibles.",
+      ].join("\n"),
+    },
+  },
   {
     version: "1.0.63",
     notes: [
@@ -417,10 +446,10 @@ export class WhatsNewModal extends Modal {
     setIcon(icon, "gem");
     titleEl.createSpan({ text: `Syncian ${this.plugin.manifest.version}` });
 
-    contentEl.createEl("p", { cls: "obsync-whatsnew-subtitle", text: "What's new" });
+    contentEl.createEl("p", { cls: "obsync-whatsnew-subtitle", text: t("What's new") });
     contentEl.createEl("p", {
       cls: "obsync-whatsnew-hint",
-      text: "You'll see a short summary like this after each update — turn it off any time in Settings → Syncian, or reopen it with the “Syncian: What's new” command.",
+      text: t("You'll see a short summary like this after each update — turn it off any time in Settings → Syncian, or reopen it with the “Syncian: What's new” command."),
     });
     contentEl.createEl("hr", { cls: "obsync-whatsnew-divider" });
 
@@ -430,13 +459,13 @@ export class WhatsNewModal extends Modal {
       // Only label versions when several are shown at once (e.g. a user who
       // skipped a couple of releases) — otherwise the title already says it.
       if (this.entries.length > 1) section.createDiv({ cls: "obsync-whatsnew-pill", text: entry.version });
-      void MarkdownRenderer.render(this.app, entry.notes, section, "", this.renderScope);
+      void MarkdownRenderer.render(this.app, notesText(entry), section, "", this.renderScope);
     }
 
     contentEl.createEl("hr", { cls: "obsync-whatsnew-divider" });
     const footer = contentEl.createDiv({ cls: "obsync-whatsnew-footer" });
     footer.createSpan({ cls: "obsync-whatsnew-footer-hint", text: "obsyncian.com" });
-    footer.createEl("button", { text: "Got it", cls: "mod-cta" }).onclick = () => this.close();
+    footer.createEl("button", { text: t("Got it"), cls: "mod-cta" }).onclick = () => this.close();
   }
 
   onClose(): void {

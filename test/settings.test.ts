@@ -84,7 +84,7 @@ describe("createVaultErrorMessage", () => {
   });
 
   it("passes any other error through", () => {
-    expect(createVaultErrorMessage(new Error("boom"))).toBe("Syncian: Error: boom");
+    expect(createVaultErrorMessage(new Error("boom"))).toBe("Syncian: boom");
   });
 });
 

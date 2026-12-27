@@ -1,6 +1,7 @@
 import { App, Modal, Notice, Platform, PluginSettingTab, Setting } from "obsidian";
 import { ApiError, DEFAULT_SERVER_URL, MIRROR_SERVER_URL, findVaultByName, vaultLabel, type VaultDeletionPreview, type VaultInfo } from "./api";
 import { makeKeyCheck, unlock } from "./crypto";
+import { errorText, t, tn, uiLocale, type Key } from "./i18n";
 import type ObsyncPlugin from "./main";
 import type { PublishSelection } from "./publish";
 import { PublishSettingsSection } from "./publishview";
@@ -11,12 +12,13 @@ import { formatBytes } from "./util";
 // the person chose, and whether the plugin may switch on its own.
 export type ServerLocation = "auto" | "worldwide" | "russia" | "custom";
 
-export const SERVER_LOCATION_LABELS: Record<ServerLocation, string> = {
+// English, as i18n keys: shown through t().
+export const SERVER_LOCATION_LABELS = {
   auto: "Automatic",
   worldwide: "Worldwide (obsyncian.com)",
   russia: "Russia (ru.obsyncian.com)",
   custom: "Custom server…",
-};
+} as const satisfies Record<ServerLocation, Key>;
 
 // Settings saved before the choice existed carry only an address.
 export function locationFromUrl(url: string): ServerLocation {
@@ -120,7 +122,7 @@ export const MIN_PASSPHRASE_LENGTH = 12;
 
 export function passphraseProblem(passphrase: string): string | null {
   if (passphrase.length < MIN_PASSPHRASE_LENGTH) {
-    return `Use at least ${MIN_PASSPHRASE_LENGTH} characters. Four random words make a strong passphrase that's easy to type.`;
+    return t("Use at least {n} characters. Four random words make a strong passphrase that's easy to type.", { n: MIN_PASSPHRASE_LENGTH });
   }
   return null;
 }
@@ -193,12 +195,10 @@ export function stateWrittenElsewhere(owner: unknown, installId: string): boolea
   return typeof owner === "string" && INSTALL_ID_RE.test(owner) && owner !== installId;
 }
 
+// i18n keys, shown through t().
 export const SECOND_SYNC_TITLE = "Another sync tool is also syncing this vault";
 export const SECOND_SYNC_TEXT =
-  "Syncian's own settings file was changed from another computer, which happens when the vault folder is also synced by " +
-  "iCloud Drive (including Desktop & Documents), Dropbox, Syncthing or Git. Two sync tools on one folder fight over every edit: " +
-  "expect duplicated text and conflict markers. Keep the vault in a folder only Syncian syncs. " +
-  "If you just copied this vault here from another computer once, you can ignore this.";
+  "Syncian's own settings file was changed from another computer, which happens when the vault folder is also synced by iCloud Drive (including Desktop & Documents), Dropbox, Syncthing or Git. Two sync tools on one folder fight over every edit: expect duplicated text and conflict markers. Keep the vault in a folder only Syncian syncs. If you just copied this vault here from another computer once, you can ignore this.";
 
 export function newInstallId(): string {
   const alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -222,22 +222,19 @@ export function plansUrl(serverUrl: string): string {
 // The Plan row in settings: only while there is something to say.
 export function planNotice(trialUntil: string | null, paymentBlocked: boolean, locale?: string): { name: string; desc: string } | null {
   if (paymentBlocked) {
-    return { name: "Sync is paused", desc: "This account has no active plan. Your notes stay on this device." };
+    return { name: t("Sync is paused"), desc: t("This account has no active plan. Your notes stay on this device.") };
   }
   const end = trialUntil ? new Date(trialUntil) : null;
   if (!end || Number.isNaN(end.getTime())) return null;
-  const when = end.toLocaleString(locale, { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
-  return { name: "Free trial", desc: `Sync is free until ${when}. Choose a plan before then to keep it from pausing.` };
+  const when = end.toLocaleString(locale ?? uiLocale(), { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+  return { name: t("Free trial"), desc: t("Sync is free until {when}. Choose a plan before then to keep it from pausing.", { when }) };
 }
 
 export function createVaultErrorMessage(e: unknown): string {
   if (e instanceof ApiError && e.code === "vault_limit_reached") {
-    return (
-      "Syncian: you already have the most vaults your plan allows. " +
-      "To sync one of them on this device, pick it under \u201cSync a vault you already have\u201d instead of creating a new one."
-    );
+    return `Syncian: ${t("you already have the most vaults your plan allows. To sync one of them on this device, pick it under “Sync a vault you already have” instead of creating a new one.")}`;
   }
-  return `Syncian: ${e}`;
+  return `Syncian: ${errorText(e)}`;
 }
 
 export function parseExcludes(excludedFolders: string): string[] {
@@ -318,12 +315,12 @@ export class ObsyncSettingTab extends PluginSettingTab {
     }
 
     new Setting(containerEl)
-      .setName("Account")
+      .setName(t("Account"))
       .setDesc(s.identity || s.email)
       .addButton((btn) =>
-        btn.setButtonText("Log out").setWarning().onClick(async () => {
+        btn.setButtonText(t("Log out")).setWarning().onClick(async () => {
           if (s.encryption) {
-            new Notice("Syncian: finish or cancel the vault encryption first (below).");
+            new Notice(`Syncian: ${t("finish or cancel the vault encryption first (below).")}`);
             return;
           }
           // Tell the server too, so the account stops listing this device.
@@ -356,15 +353,15 @@ export class ObsyncSettingTab extends PluginSettingTab {
     }
 
     new Setting(containerEl)
-      .setName("Synced vault")
+      .setName(t("Synced vault"))
       .setDesc(
-        `"${s.vaultName}" — all changes in this vault sync automatically. ` +
-        (s.vaultKeyCheck ? "End-to-end encrypted." : "Not encrypted.")
+        t("\"{name}\" — all changes in this vault sync automatically.", { name: s.vaultName }) + " " +
+        (s.vaultKeyCheck ? t("End-to-end encrypted.") : t("Not encrypted."))
       )
       .addButton((btn) =>
-        btn.setButtonText("Unlink").setWarning().onClick(async () => {
+        btn.setButtonText(t("Unlink")).setWarning().onClick(async () => {
           if (s.encryption) {
-            new Notice("Syncian: finish or cancel the vault encryption first (below).");
+            new Notice(`Syncian: ${t("finish or cancel the vault encryption first (below).")}`);
             return;
           }
           s.needsPassphrase = false;
@@ -378,20 +375,19 @@ export class ObsyncSettingTab extends PluginSettingTab {
           this.display();
           // People unlink expecting to free a device; unlinking only stops
           // syncing this vault.
-          new Notice("Syncian: vault unlinked. This device is still signed in to your account — use Log out above to free its device slot.", 8000);
+          new Notice(`Syncian: ${t("vault unlinked. This device is still signed in to your account — use Log out above to free its device slot.")}`, 8000);
         })
       );
 
     new Setting(containerEl)
-      .setName("Delete from the cloud")
+      .setName(t("Delete from the cloud"))
       .setDesc(
-        "Erases this vault from our servers for good: every file, the whole version history and sites published from it. " +
-        "Notes on this device stay as they are. Other devices stop syncing it."
+        t("Erases this vault from our servers for good: every file, the whole version history and sites published from it. Notes on this device stay as they are. Other devices stop syncing it.")
       )
       .addButton((btn) =>
-        btn.setButtonText("Delete…").setWarning().onClick(() => {
+        btn.setButtonText(t("Delete…")).setWarning().onClick(() => {
           if (s.encryption) {
-            new Notice("Syncian: finish or cancel the vault encryption first (below).");
+            new Notice(`Syncian: ${t("finish or cancel the vault encryption first (below).")}`);
             return;
           }
           new DeleteVaultModal(this.app, this.plugin, s.vaultId, s.vaultName, () => this.display()).open();
@@ -402,8 +398,8 @@ export class ObsyncSettingTab extends PluginSettingTab {
 
     if (s.vaultKeyCheck && !s.needsPassphrase && !s.encryption) {
       new Setting(containerEl)
-        .setName("Encryption passphrase")
-        .setDesc("Needed to decrypt this vault. Stored on this device only.")
+        .setName(t("Encryption passphrase"))
+        .setDesc(t("Needed to decrypt this vault. Stored on this device only."))
         .addText((text) => {
           text.inputEl.type = "password";
           text.setValue(s.passphrase).onChange(async (value) => {
@@ -415,8 +411,8 @@ export class ObsyncSettingTab extends PluginSettingTab {
     }
 
     new Setting(containerEl)
-      .setName("Sync interval")
-      .setDesc(`Seconds between automatic syncs: ${MIN_SYNC_INTERVAL_S}–${MAX_SYNC_INTERVAL_S} (default 300 = 5 minutes).`)
+      .setName(t("Sync interval"))
+      .setDesc(t("Seconds between automatic syncs: {min}–{max} (default 300 = 5 minutes).", { min: MIN_SYNC_INTERVAL_S, max: MAX_SYNC_INTERVAL_S }))
       .addText((text) => {
         text.inputEl.type = "number";
         text.inputEl.min = String(MIN_SYNC_INTERVAL_S);
@@ -434,18 +430,18 @@ export class ObsyncSettingTab extends PluginSettingTab {
       });
 
     new Setting(containerEl)
-      .setName("Excluded folders")
-      .setDesc("Comma-separated folder paths that never sync (e.g. Private, Scratch). Excluding a synced folder does not delete it from other devices.")
+      .setName(t("Excluded folders"))
+      .setDesc(t("Comma-separated folder paths that never sync (e.g. Private, Scratch). Excluding a synced folder does not delete it from other devices."))
       .addTextArea((text) =>
-        text.setPlaceholder("Private, Scratch").setValue(s.excludedFolders).onChange(async (value) => {
+        text.setPlaceholder(t("Private, Scratch")).setValue(s.excludedFolders).onChange(async (value) => {
           s.excludedFolders = value;
           await this.plugin.saveSettings();
         })
       );
 
     new Setting(containerEl)
-      .setName("Skip node_modules folders")
-      .setDesc("A code project's node_modules can hold tens of thousands of files that npm install recreates on any computer. On: they stay on this device and aren't synced. Files already synced are not deleted anywhere.")
+      .setName(t("Skip node_modules folders"))
+      .setDesc(t("A code project's node_modules can hold tens of thousands of files that npm install recreates on any computer. On: they stay on this device and aren't synced. Files already synced are not deleted anywhere."))
       .addToggle((toggle) =>
         toggle.setValue(s.skipNodeModules).onChange(async (value) => {
           s.skipNodeModules = value;
@@ -454,12 +450,12 @@ export class ObsyncSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName("Conflict resolution")
-      .setDesc("Choose how conflicts are resolved when a note is independently modified on multiple devices.")
+      .setName(t("Conflict resolution"))
+      .setDesc(t("Choose how conflicts are resolved when a note is independently modified on multiple devices."))
       .addDropdown((dd) =>
         dd
-          .addOption("merge", "Automatically merge")
-          .addOption("conflictFile", "Create conflict file")
+          .addOption("merge", t("Automatically merge"))
+          .addOption("conflictFile", t("Create conflict file"))
           .setValue(s.conflictResolution)
           .onChange(async (value) => {
             s.conflictResolution = value as ConflictMode;
@@ -468,8 +464,8 @@ export class ObsyncSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName("Send anonymous error reports")
-      .setDesc("Helps us fix bugs faster. Never includes note content or file names — only technical details like a file ID, plugin version, and OS. On by default; turn off any time.")
+      .setName(t("Send anonymous error reports"))
+      .setDesc(t("Helps us fix bugs faster. Never includes note content or file names — only technical details like a file ID, plugin version, and OS. On by default; turn off any time."))
       .addToggle((toggle) =>
         toggle.setValue(s.reportErrors).onChange(async (value) => {
           s.reportErrors = value;
@@ -478,8 +474,8 @@ export class ObsyncSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName("Show release notes after updates")
-      .setDesc("Pop up a short summary of what changed after Syncian updates. You can always reopen it with the “Syncian: What's new” command.")
+      .setName(t("Show release notes after updates"))
+      .setDesc(t("Pop up a short summary of what changed after Syncian updates. You can always reopen it with the “Syncian: What's new” command."))
       .addToggle((toggle) =>
         toggle.setValue(s.showReleaseNotes).onChange(async (value) => {
           s.showReleaseNotes = value;
@@ -488,16 +484,11 @@ export class ObsyncSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName("Synchronize plugins & settings")
+      .setName(t("Synchronize plugins & settings"))
       .setDesc(
         // configDir rather than a hardcoded folder name — the config folder
         // is user-configurable and this string is shown to them.
-        `Syncs your ${this.app.vault.configDir} folder (plugins, themes, snippets, settings) across your devices through the same end-to-end encryption. ` +
-        "Only the settings folder this device uses is synced: another device that keeps its settings in a differently named folder " +
-        "(Obsidian's “Override config folder”) is skipped, and other hidden folders such as .trash are never synced. " +
-        "Off by default — desktop-only plugins may not work on mobile, and window layout is not synced. " +
-        "Your Obsyncian login and passphrase are never uploaded. Turn it on across all your devices for best results. " +
-        "It takes effect right away, but Obsidian loads changed plugins and themes only after a restart."
+        t("Syncs your {folder} folder (plugins, themes, snippets, settings) across your devices through the same end-to-end encryption. Only the settings folder this device uses is synced: another device that keeps its settings in a differently named folder (Obsidian's “Override config folder”) is skipped, and other hidden folders such as .trash are never synced. Off by default — desktop-only plugins may not work on mobile, and window layout is not synced. Your Obsyncian login and passphrase are never uploaded. Turn it on across all your devices for best results. It takes effect right away, but Obsidian loads changed plugins and themes only after a restart.", { folder: this.app.vault.configDir })
       )
       .addToggle((toggle) =>
         toggle.setValue(s.syncPlugins).onChange(async (value) => {
@@ -517,9 +508,9 @@ export class ObsyncSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName("Sync now")
+      .setName(t("Sync now"))
       .addButton((btn) =>
-        btn.setButtonText("Sync").setCta().onClick(() => this.plugin.syncNow())
+        btn.setButtonText(t("Sync")).setCta().onClick(() => this.plugin.syncNow())
       );
 
     this.publish.display(containerEl);
@@ -535,15 +526,15 @@ export class ObsyncSettingTab extends PluginSettingTab {
 
     containerEl.createEl("p", {
       cls: "obsync-login-lead",
-      text: "Log in to sync this vault across your devices. The first day is free, no card needed.",
+      text: t("Log in to sync this vault across your devices. The first day is free, no card needed."),
     });
     const tabs = containerEl.createDiv({ cls: "obsync-login-switch" });
-    for (const [value, label] of [["telegram", "Telegram"], ["email", "Email"]] as const) {
+    for (const [value, label] of [["telegram", "Telegram"], ["email", t("Email")]] as const) {
       const tab = tabs.createEl("button", { text: label, cls: value === method ? "is-active" : "" });
       tab.setAttr("aria-pressed", String(value === method));
       tab.addEventListener("click", () => void this.switchLoginMethod(value));
     }
-    containerEl.createDiv({ cls: "obsync-login-hint setting-item-description", text: "Use the one you signed up with." });
+    containerEl.createDiv({ cls: "obsync-login-hint setting-item-description", text: t("Use the one you signed up with.") });
 
     if (method === "telegram") this.displayTelegramLogin(containerEl);
     else this.displayEmailLogin(containerEl);
@@ -568,7 +559,7 @@ export class ObsyncSettingTab extends PluginSettingTab {
   private displayEmailLogin(containerEl: HTMLElement): void {
     const s = this.plugin.settings;
 
-    this.step(containerEl, 1, "Your email", "We'll send a 6-digit code to this address.")
+    this.step(containerEl, 1, t("Your email"), t("We'll send a 6-digit code to this address."))
       .addText((text) =>
         text.setPlaceholder("you@example.com").setValue(s.email).onChange(async (value) => {
           s.email = value.trim();
@@ -576,42 +567,42 @@ export class ObsyncSettingTab extends PluginSettingTab {
         })
       )
       .addButton((btn) =>
-        btn.setButtonText("Email me a code").onClick(async () => {
+        btn.setButtonText(t("Email me a code")).onClick(async () => {
           if (!s.email) {
-            new Notice("Syncian: type your email first.");
+            new Notice(`Syncian: ${t("type your email first.")}`);
             return;
           }
           try {
             await this.plugin.api.requestCode(s.email);
-            new Notice("Syncian: code sent — check your inbox.");
+            new Notice(`Syncian: ${t("code sent — check your inbox.")}`);
           } catch (e) {
-            new Notice(`Syncian: ${e}`);
+            new Notice(`Syncian: ${errorText(e)}`);
           }
         })
       );
 
-    this.step(containerEl, 2, "Email code", "Six digits from the email. Works for 10 minutes.")
+    this.step(containerEl, 2, t("Email code"), t("Six digits from the email. Works for 10 minutes."))
       .addText((text) =>
         text.setPlaceholder("123456").onChange((v) => {
           this.pendingCode = v.trim();
           // A bot code pasted here belongs to the other tab: take it there.
           if (TELEGRAM_CODE_RE.test(this.pendingCode)) {
-            new Notice("Syncian: that's a Telegram code — switched to the Telegram tab.");
+            new Notice(`Syncian: ${t("that's a Telegram code — switched to the Telegram tab.")}`);
             void this.switchLoginMethod("telegram", this.pendingCode);
           }
         })
       )
       .addButton((btn) =>
-        btn.setButtonText("Log in").setCta().onClick(async () => {
+        btn.setButtonText(t("Log in")).setCta().onClick(async () => {
           if (!s.email) {
-            new Notice("Syncian: type your email in step 1 first.");
+            new Notice(`Syncian: ${t("type your email in step 1 first.")}`);
             return;
           }
           try {
             const res = await this.plugin.api.verify(s.email, this.pendingCode, this.deviceName());
             await this.completeLogin(res.token, res.identity ?? res.email, res.email);
           } catch (e) {
-            new Notice(`Syncian: ${e}`);
+            new Notice(`Syncian: ${errorText(e)}`);
           }
         })
       );
@@ -624,34 +615,34 @@ export class ObsyncSettingTab extends PluginSettingTab {
     const state = this.telegramState;
     if (state === null) void this.fetchTelegramConfig();
 
-    const get = this.step(containerEl, 1, "Get a Telegram code", "The bot sends a code that looks like K3-482910. It works for 30 minutes.");
+    const get = this.step(containerEl, 1, t("Get a Telegram code"), t("The bot sends a code that looks like K3-482910. It works for 30 minutes."));
     if (state && "bot" in state) {
       get.addButton((btn) =>
-        btn.setButtonText(`Open @${state.bot}`).onClick(() => window.open(`https://t.me/${state.bot}?start=code`))
+        btn.setButtonText(t("Open {name}", { name: `@${state.bot}` })).onClick(() => window.open(`https://t.me/${state.bot}?start=code`))
       );
     } else if (state && "error" in state) {
-      get.setDesc(`Couldn't reach the server: ${state.error}`).addButton((btn) =>
-        btn.setButtonText("Retry").onClick(() => {
+      get.setDesc(t("Couldn't reach the server: {error}", { error: state.error })).addButton((btn) =>
+        btn.setButtonText(t("Retry")).onClick(() => {
           this.telegramState = null;
           this.telegramFetchStarted = false;
           this.display();
         })
       );
     } else {
-      get.addButton((btn) => btn.setDisabled(true).setButtonText("Checking…"));
+      get.addButton((btn) => btn.setDisabled(true).setButtonText(t("Checking…")));
     }
 
-    this.step(containerEl, 2, "Telegram code", "Paste the code from the bot.")
+    this.step(containerEl, 2, t("Telegram code"), t("Paste the code from the bot."))
       .addText((text) =>
         text.setPlaceholder("K3-482910").setValue(this.pendingTelegramCode).onChange((v) => (this.pendingTelegramCode = v.trim()))
       )
       .addButton((btn) =>
-        btn.setButtonText("Log in").setCta().onClick(async () => {
+        btn.setButtonText(t("Log in")).setCta().onClick(async () => {
           try {
             const res = await this.plugin.api.verifyTelegram(this.pendingTelegramCode, this.deviceName());
             await this.completeLogin(res.token, res.identity, res.email ?? "");
           } catch (e) {
-            new Notice(`Syncian: ${e}`);
+            new Notice(`Syncian: ${errorText(e)}`);
           }
         })
       );
@@ -662,7 +653,7 @@ export class ObsyncSettingTab extends PluginSettingTab {
   private displayServerFolded(containerEl: HTMLElement): void {
     const s = this.plugin.settings;
     const details = containerEl.createEl("details", { cls: "obsync-login-server" });
-    details.createEl("summary", { text: `Server · ${SERVER_LOCATION_LABELS[s.serverLocation]}` });
+    details.createEl("summary", { text: `${t("Server")} · ${t(SERVER_LOCATION_LABELS[s.serverLocation])}` });
     details.open = this.serverOpen || s.serverLocation === "custom";
     details.addEventListener("toggle", () => (this.serverOpen = details.open));
     this.displayServer(details);
@@ -671,13 +662,13 @@ export class ObsyncSettingTab extends PluginSettingTab {
   private displayServer(el: HTMLElement): void {
     const s = this.plugin.settings;
     new Setting(el)
-      .setName("Server location")
+      .setName(t("Server location"))
       .setDesc(
-        "Where Syncian connects. Automatic switches to the Russia mirror by itself if obsyncian.com can't be reached." +
-        (s.serverLocation === "auto" && s.serverUrl === MIRROR_SERVER_URL ? " Right now it is using the Russia mirror." : "")
+        t("Where Syncian connects. Automatic switches to the Russia mirror by itself if obsyncian.com can't be reached.") +
+        (s.serverLocation === "auto" && s.serverUrl === MIRROR_SERVER_URL ? ` ${t("Right now it is using the Russia mirror.")}` : "")
       )
       .addDropdown((dropdown) => {
-        for (const [value, label] of Object.entries(SERVER_LOCATION_LABELS)) dropdown.addOption(value, label);
+        for (const [value, label] of Object.entries(SERVER_LOCATION_LABELS)) dropdown.addOption(value, t(label));
         dropdown.setValue(s.serverLocation).onChange(async (value) => {
           s.serverLocation = value as ServerLocation;
           s.serverUrl = urlForLocation(s.serverLocation, s.serverUrl);
@@ -688,8 +679,8 @@ export class ObsyncSettingTab extends PluginSettingTab {
 
     if (s.serverLocation === "custom") {
       new Setting(el)
-        .setName("Server URL")
-        .setDesc("The address of your own Obsyncian server.")
+        .setName(t("Server URL"))
+        .setDesc(t("The address of your own Obsyncian server."))
         .addText((text) =>
           text.setValue(s.serverUrl).onChange(async (value) => {
             s.serverUrl = value.trim();
@@ -707,9 +698,9 @@ export class ObsyncSettingTab extends PluginSettingTab {
     try {
       const { telegram_bot, telegram_login } = await this.plugin.api.config();
       this.telegramState =
-        telegram_login && telegram_bot ? { bot: telegram_bot } : { error: "not available on this server" };
+        telegram_login && telegram_bot ? { bot: telegram_bot } : { error: t("not available on this server") };
     } catch (e) {
-      this.telegramState = { error: e instanceof Error ? e.message : String(e) };
+      this.telegramState = { error: errorText(e) };
     }
     // They may have logged in (or left) while this was in flight — repainting
     // the login screen over the account view would be worse than doing nothing.
@@ -724,7 +715,7 @@ export class ObsyncSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName(notice.name)
       .setDesc(notice.desc)
-      .addButton((btn) => btn.setButtonText("Choose a plan").setCta().onClick(() => window.open(plansUrl(s.serverUrl))));
+      .addButton((btn) => btn.setButtonText(t("Choose a plan")).setCta().onClick(() => window.open(plansUrl(s.serverUrl))));
   }
 
   // Repaints only when there is a trial to show, so Settings doesn't redraw
@@ -763,7 +754,7 @@ export class ObsyncSettingTab extends PluginSettingTab {
     s.identity = identity;
     if (email) s.email = email;
     await this.plugin.saveSettings();
-    new Notice("Syncian: logged in.");
+    new Notice(`Syncian: ${t("logged in.")}`);
     this.display();
   }
 
@@ -776,28 +767,28 @@ export class ObsyncSettingTab extends PluginSettingTab {
 
     if (job) {
       const running = this.plugin.encryptionRunningNow;
-      const progress = job.total ? ` ${job.done} of ${job.total} files copied.` : "";
+      const progress = job.total ? ` ${t("{done} of {total} files copied.", { done: job.done, total: job.total })}` : "";
       const setting = new Setting(containerEl)
-        .setName(job.stage === "finishing" ? "Finishing encryption" : "Encryption in progress")
+        .setName(job.stage === "finishing" ? t("Finishing encryption") : t("Encryption in progress"))
         .setDesc(
-          (running ? "Encrypting this vault — keep Obsidian open." : "Paused.") + progress +
-          (job.error ? ` Last error: ${job.error}` : "") +
-          " Your notes are safe either way: nothing changes until the encrypted copy is complete."
+          (running ? t("Encrypting this vault — keep Obsidian open.") : t("Paused.")) + progress +
+          (job.error ? ` ${t("Last error: {error}", { error: job.error })}` : "") +
+          ` ${t("Your notes are safe either way: nothing changes until the encrypted copy is complete.")}`
         );
       if (!running) {
         setting.addButton((btn) =>
-          btn.setButtonText("Resume").setCta().onClick(() => {
+          btn.setButtonText(t("Resume")).setCta().onClick(() => {
             void this.plugin.resumeEncryption();
             window.setTimeout(() => this.display(), 300);
           })
         );
         if (job.stage === "copying") {
           setting.addButton((btn) =>
-            btn.setButtonText("Cancel").onClick(async () => {
+            btn.setButtonText(t("Cancel")).onClick(async () => {
               try {
                 await this.plugin.cancelEncryption();
               } catch (e) {
-                new Notice(`Syncian: couldn't cancel — ${e instanceof Error ? e.message : e}`);
+                new Notice(`Syncian: ${t("couldn't cancel — {error}", { error: errorText(e) })}`);
               }
               this.display();
             })
@@ -810,25 +801,24 @@ export class ObsyncSettingTab extends PluginSettingTab {
     if (s.needsPassphrase) {
       let entered = "";
       new Setting(containerEl)
-        .setName("Passphrase needed")
+        .setName(t("Passphrase needed"))
         .setDesc(
-          "This vault is now end-to-end encrypted. Enter its passphrase to keep syncing — " +
-          "the one set on the device that encrypted it (for a shared vault, ask its owner)."
+          t("This vault is now end-to-end encrypted. Enter its passphrase to keep syncing — the one set on the device that encrypted it (for a shared vault, ask its owner).")
         )
         .addText((text) => {
           text.inputEl.type = "password";
-          text.setPlaceholder("passphrase").onChange((value) => {
+          text.setPlaceholder(t("passphrase")).onChange((value) => {
             entered = value;
           });
         })
         .addButton((btn) =>
-          btn.setButtonText("Unlock").setCta().onClick(async () => {
+          btn.setButtonText(t("Unlock")).setCta().onClick(async () => {
             try {
               await this.plugin.enterPassphrase(entered);
-              new Notice("Syncian: unlocked — syncing.");
+              new Notice(`Syncian: ${t("unlocked — syncing.")}`);
               this.display();
             } catch (e) {
-              new Notice(`Syncian: ${e instanceof Error ? e.message : e}`);
+              new Notice(`Syncian: ${errorText(e)}`);
             }
           })
         );
@@ -837,15 +827,15 @@ export class ObsyncSettingTab extends PluginSettingTab {
 
     const encrypted = !!s.vaultKeyCheck;
     new Setting(containerEl)
-      .setName(encrypted ? "Change passphrase" : "Encrypt this vault")
+      .setName(encrypted ? t("Change passphrase") : t("Encrypt this vault"))
       .setDesc(
         encrypted
-          ? "Re-encrypts the whole vault under a new passphrase. Your other devices will ask for the new one."
-          : "Turns on end-to-end encryption for this vault: after this, nobody but you — not even us — can read your notes or file names in the cloud."
+          ? t("Re-encrypts the whole vault under a new passphrase. Your other devices will ask for the new one.")
+          : t("Turns on end-to-end encryption for this vault: after this, nobody but you — not even us — can read your notes or file names in the cloud.")
       )
       .addButton((btn) => {
         if (!encrypted) btn.setCta();
-        btn.setButtonText(encrypted ? "Change passphrase…" : "Encrypt this vault…").onClick(() => {
+        btn.setButtonText(encrypted ? t("Change passphrase…") : t("Encrypt this vault…")).onClick(() => {
           new EncryptVaultModal(this.app, encrypted ? "change" : "encrypt", async (passphrase) => {
             window.setTimeout(() => this.display(), 300);
             await this.plugin.encryptVault(passphrase);
@@ -860,15 +850,13 @@ export class ObsyncSettingTab extends PluginSettingTab {
     if (this.pendingVaultName === null) this.pendingVaultName = this.app.vault.getName();
 
     new Setting(containerEl)
-      .setName("Encryption passphrase")
+      .setName(t("Encryption passphrase"))
       .setDesc(
-        "Encrypts everything on this device before upload — we can never read your notes. " +
-        `For a new vault, use at least ${MIN_PASSPHRASE_LENGTH} characters; four random words work well. ` +
-        "You'll need it on every device; if you lose it, your synced data is unrecoverable."
+        t("Encrypts everything on this device before upload — we can never read your notes. For a new vault, use at least {n} characters; four random words work well. You'll need it on every device; if you lose it, your synced data is unrecoverable.", { n: MIN_PASSPHRASE_LENGTH })
       )
       .addText((text) => {
         text.inputEl.type = "password";
-        text.setPlaceholder("passphrase").setValue(s.passphrase).onChange(async (value) => {
+        text.setPlaceholder(t("passphrase")).setValue(s.passphrase).onChange(async (value) => {
           s.passphrase = value;
           this.plugin.invalidateCodec();
           await this.plugin.saveSettings();
@@ -883,11 +871,11 @@ export class ObsyncSettingTab extends PluginSettingTab {
     if (hasExisting) this.displayExistingVaults(containerEl);
 
     new Setting(containerEl)
-      .setName(hasExisting ? "Or create a new vault" : "Vault name")
+      .setName(hasExisting ? t("Or create a new vault") : t("Vault name"))
       .setDesc(
         hasExisting
-          ? "Only for a separate vault that isn't synced anywhere yet. Shown in the vault picker on other devices."
-          : "Shown in the vault picker on other devices. Defaults to this folder's name."
+          ? t("Only for a separate vault that isn't synced anywhere yet. Shown in the vault picker on other devices.")
+          : t("Shown in the vault picker on other devices. Defaults to this folder's name.")
       )
       .addText((text) =>
         text.setValue(this.pendingVaultName!).onChange((value) => {
@@ -896,11 +884,11 @@ export class ObsyncSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName(hasExisting ? "" : "Link a vault")
-      .setDesc(hasExisting ? "" : "Create a new synced vault on the server, or pick an existing one to pull it into this vault.")
+      .setName(hasExisting ? "" : t("Link a vault"))
+      .setDesc(hasExisting ? "" : t("Create a new synced vault on the server, or pick an existing one to pull it into this vault."))
       .addButton((btn) => {
         if (!hasExisting) btn.setCta();
-        btn.setButtonText("Create vault").onClick(async () => {
+        btn.setButtonText(t("Create vault")).onClick(async () => {
           const name = this.pendingVaultName?.trim() || this.app.vault.getName();
           const duplicate = await this.findDuplicateVault(name);
           if (duplicate) {
@@ -926,7 +914,7 @@ export class ObsyncSettingTab extends PluginSettingTab {
       const { vaults } = await this.plugin.api.listVaults();
       this.vaultsState = { vaults };
     } catch (e) {
-      this.vaultsState = { error: e instanceof Error ? e.message : String(e) };
+      this.vaultsState = { error: errorText(e) };
     }
     // Linked meanwhile (or logged out) — the link screen is gone, leave it.
     const s = this.plugin.settings;
@@ -983,7 +971,9 @@ export class ObsyncSettingTab extends PluginSettingTab {
       await this.plugin.adoptVault(s.vaultId);
       this.plugin.invalidateCodec();
       await this.plugin.saveSettings();
-      new Notice(`Syncian: vault "${vault.name}" created and linked${keyCheck ? " (end-to-end encrypted)" : " (unencrypted)"}.`);
+      new Notice(`Syncian: ${keyCheck
+        ? t("vault \"{name}\" created and linked (end-to-end encrypted).", { name: vault.name })
+        : t("vault \"{name}\" created and linked (unencrypted).", { name: vault.name })}`);
       this.display();
     } catch (e) {
       new Notice(createVaultErrorMessage(e), 10_000);
@@ -1002,13 +992,13 @@ export class ObsyncSettingTab extends PluginSettingTab {
     const s = this.plugin.settings;
     if (vault.key_check) {
       if (!s.passphrase) {
-        new Notice("Syncian: this vault is encrypted — enter its passphrase above first.");
+        new Notice(`Syncian: ${t("this vault is encrypted — enter its passphrase above first.")}`);
         return;
       }
       try {
         await unlock(s.passphrase, vault.key_check);
       } catch (e) {
-        new Notice(`Syncian: ${e instanceof Error ? e.message : e}`);
+        new Notice(`Syncian: ${errorText(e)}`);
         return;
       }
     }
@@ -1018,24 +1008,24 @@ export class ObsyncSettingTab extends PluginSettingTab {
     await this.plugin.adoptVault(s.vaultId);
     this.plugin.invalidateCodec();
     await this.plugin.saveSettings();
-    new Notice(`Syncian: linked "${s.vaultName}" — next sync will merge its contents into this vault.`);
+    new Notice(`Syncian: ${t("linked \"{name}\" — next sync will merge its contents into this vault.", { name: s.vaultName })}`);
     this.display();
   }
 
   private displayExistingVaults(containerEl: HTMLElement): void {
     const state = this.vaultsState;
-    const name = "Sync a vault you already have";
+    const name = t("Sync a vault you already have");
 
     if (state && "vaults" in state) {
       const existing = new Setting(containerEl).setName(name);
       if (!state.vaults.length) {
-        existing.setDesc("No vaults on this account yet.");
+        existing.setDesc(t("No vaults on this account yet."));
         return;
       }
       existing
-        .setDesc("Pick the vault you sync on your other devices. Enter its passphrase above first if it's encrypted.")
+        .setDesc(t("Pick the vault you sync on your other devices. Enter its passphrase above first if it's encrypted."))
         .addDropdown((dd) => {
-          dd.addOption("", "Choose a vault\u2026");
+          dd.addOption("", t("Choose a vault…"));
           for (const v of state.vaults) dd.addOption(String(v.id), vaultLabel(v));
           dd.setValue("");
           dd.onChange(async (id) => {
@@ -1049,8 +1039,8 @@ export class ObsyncSettingTab extends PluginSettingTab {
 
     const setting = new Setting(containerEl).setName(name);
     if (state && "error" in state) {
-      setting.setDesc(`Couldn't load your vaults: ${state.error}`).addButton((btn) =>
-        btn.setButtonText("Retry").onClick(() => {
+      setting.setDesc(t("Couldn't load your vaults: {error}", { error: state.error })).addButton((btn) =>
+        btn.setButtonText(t("Retry")).onClick(() => {
           this.vaultsState = null;
           this.vaultsFetchStarted = false;
           this.display();
@@ -1058,7 +1048,7 @@ export class ObsyncSettingTab extends PluginSettingTab {
       );
       return;
     }
-    setting.setDesc("Loading your vaults\u2026");
+    setting.setDesc(t("Loading your vaults…"));
   }
 }
 
@@ -1071,16 +1061,16 @@ class UnencryptedConfirmModal extends Modal {
   }
 
   onOpen(): void {
-    this.titleEl.setText("Sync without encryption?");
+    this.titleEl.setText(t("Sync without encryption?"));
     this.contentEl.createEl("p", {
-      text: "You haven't set an encryption passphrase. Without one, your notes are stored unencrypted on our servers — we could technically read them.",
+      text: t("You haven't set an encryption passphrase. Without one, your notes are stored unencrypted on our servers — we could technically read them."),
     });
     this.contentEl.createEl("p", {
-      text: "With a passphrase, notes and file names are end-to-end encrypted on your device. The trade-off: if you lose the passphrase, your synced data is unrecoverable.",
+      text: t("With a passphrase, notes and file names are end-to-end encrypted on your device. The trade-off: if you lose the passphrase, your synced data is unrecoverable."),
     });
 
     const buttons = this.contentEl.createDiv({ cls: "modal-button-container" });
-    const setBtn = buttons.createEl("button", { text: "Set a passphrase", cls: "mod-cta" });
+    const setBtn = buttons.createEl("button", { text: t("Set a passphrase"), cls: "mod-cta" });
     setBtn.onclick = () => {
       this.close();
       this.onChoice(false);
@@ -1088,7 +1078,7 @@ class UnencryptedConfirmModal extends Modal {
     // Still possible, but no longer a button standing level with the safe
     // choice: unencrypted is the exception you have to go looking for.
     const plain = this.contentEl.createEl("a", {
-      text: "I understand — sync this vault without encryption",
+      text: t("I understand — sync this vault without encryption"),
       cls: "obsync-muted",
       href: "#",
     });
@@ -1120,8 +1110,8 @@ class DeleteVaultModal extends Modal {
   }
 
   onOpen(): void {
-    this.titleEl.setText(`Delete "${this.vaultName}" from the cloud?`);
-    const status = this.contentEl.createEl("p", { text: "Checking what's stored…", cls: "obsync-muted" });
+    this.titleEl.setText(t("Delete \"{name}\" from the cloud?", { name: this.vaultName }));
+    const status = this.contentEl.createEl("p", { text: t("Checking what's stored…"), cls: "obsync-muted" });
     this.plugin.api.vaultDeletionPreview(this.vaultId).then(
       (preview) => {
         status.remove();
@@ -1131,36 +1121,36 @@ class DeleteVaultModal extends Modal {
         status.removeClass("obsync-muted");
         status.setText(
           e instanceof ApiError && e.status === 404
-            ? "Only the vault's owner can delete it. To stop syncing it on this device, use Unlink instead."
-            : `Couldn't reach the server: ${e instanceof Error ? e.message : String(e)}`
+            ? t("Only the vault's owner can delete it. To stop syncing it on this device, use Unlink instead.")
+            : t("Couldn't reach the server: {error}", { error: errorText(e) })
         );
         const buttons = this.contentEl.createDiv({ cls: "modal-button-container" });
-        buttons.createEl("button", { text: "Close" }).onclick = () => this.close();
+        buttons.createEl("button", { text: t("Close") }).onclick = () => this.close();
       }
     );
   }
 
   private renderConfirm(preview: VaultDeletionPreview): void {
     const el = this.contentEl;
-    const files = `${preview.files} file${preview.files === 1 ? "" : "s"}, ${formatBytes(preview.size)}`;
-    el.createEl("p", { text: `The cloud copy holds ${files}. Deleting erases from our servers, for good:` });
+    const files = `${tn("{n} file|{n} files", preview.files)}, ${formatBytes(preview.size)}`;
+    el.createEl("p", { text: t("The cloud copy holds {files}. Deleting erases from our servers, for good:", { files }) });
     const list = el.createEl("ul");
-    list.createEl("li", { text: "every file of this vault and its whole version history" });
+    list.createEl("li", { text: t("every file of this vault and its whole version history") });
     if (preview.published_sites > 0) {
-      list.createEl("li", { text: `${preview.published_sites} published site${preview.published_sites === 1 ? "" : "s"} — the links stop working` });
+      list.createEl("li", { text: tn("{n} published site — the links stop working|{n} published sites — the links stop working", preview.published_sites) });
     }
     if (preview.collaborators > 0) {
-      list.createEl("li", { text: `access for ${preview.collaborators} collaborator${preview.collaborators === 1 ? "" : "s"} — they are notified` });
+      list.createEl("li", { text: tn("access for {n} collaborator — they are notified|access for {n} collaborators — they are notified", preview.collaborators) });
     }
     el.createEl("p", {
-      text: "Notes on this device are not touched. Your other devices stop syncing this vault. This can't be undone.",
+      text: t("Notes on this device are not touched. Your other devices stop syncing this vault. This can't be undone."),
     });
 
-    el.createEl("p", { text: `Type the vault's name — ${preview.name} — to confirm:` });
+    el.createEl("p", { text: t("Type the vault's name — {name} — to confirm:", { name: preview.name }) });
     const input = el.createEl("input", { type: "text", cls: "obsync-confirm-name", attr: { placeholder: preview.name, autocomplete: "off" } });
 
     const buttons = el.createDiv({ cls: "modal-button-container" });
-    const del = buttons.createEl("button", { text: "Delete forever", cls: "mod-warning" });
+    const del = buttons.createEl("button", { text: t("Delete forever"), cls: "mod-warning" });
     del.disabled = true;
     input.oninput = () => {
       del.disabled = input.value.trim() !== preview.name;
@@ -1173,15 +1163,15 @@ class DeleteVaultModal extends Modal {
       } catch (e) {
         del.disabled = false;
         input.disabled = false;
-        new Notice(`Syncian: couldn't delete the vault — ${e instanceof Error ? e.message : String(e)}`, 10_000);
+        new Notice(`Syncian: ${t("couldn't delete the vault — {error}", { error: errorText(e) })}`, 10_000);
         return;
       }
       await this.plugin.forgetDeletedVault();
       this.close();
       this.onDeleted();
-      new Notice(`Syncian: "${preview.name}" was deleted from the cloud. Your notes on this device are untouched.`, 10_000);
+      new Notice(`Syncian: ${t("\"{name}\" was deleted from the cloud. Your notes on this device are untouched.", { name: preview.name })}`, 10_000);
     };
-    buttons.createEl("button", { text: "Cancel" }).onclick = () => this.close();
+    buttons.createEl("button", { text: t("Cancel") }).onclick = () => this.close();
     input.focus();
   }
 
@@ -1205,20 +1195,18 @@ class DuplicateVaultModal extends Modal {
   }
 
   onOpen(): void {
-    this.titleEl.setText("You already have a vault with this name");
+    this.titleEl.setText(t("You already have a vault with this name"));
     this.contentEl.createEl("p", {
-      text: `Your account already has a synced vault called "${this.existing.name}". If this device lost track of it ` +
-        "(reinstall, logout, or reset settings), linking to the existing one keeps everything together instead of " +
-        "splitting it across two separate vaults.",
+      text: t("Your account already has a synced vault called \"{name}\". If this device lost track of it (reinstall, logout, or reset settings), linking to the existing one keeps everything together instead of splitting it across two separate vaults.", { name: this.existing.name }),
     });
 
     const buttons = this.contentEl.createDiv({ cls: "modal-button-container" });
-    const linkBtn = buttons.createEl("button", { text: "Link to existing vault", cls: "mod-cta" });
+    const linkBtn = buttons.createEl("button", { text: t("Link to existing vault"), cls: "mod-cta" });
     linkBtn.onclick = () => {
       this.close();
       this.choices.onLink();
     };
-    const createBtn = buttons.createEl("button", { text: "Create a separate vault anyway" });
+    const createBtn = buttons.createEl("button", { text: t("Create a separate vault anyway") });
     createBtn.onclick = () => {
       this.close();
       this.choices.onCreateAnyway();
@@ -1247,46 +1235,46 @@ class EncryptVaultModal extends Modal {
 
   onOpen(): void {
     const encrypting = this.mode === "encrypt";
-    this.titleEl.setText(encrypting ? "Encrypt this vault" : "Change the passphrase");
+    this.titleEl.setText(encrypting ? t("Encrypt this vault") : t("Change the passphrase"));
     const intro = this.contentEl.createEl("ul");
     for (const line of [
       encrypting
-        ? "Your notes and file names are encrypted on this device before upload. Nobody else — not even us — can read them in the cloud."
-        : "The whole vault is re-encrypted under the new passphrase. The old one stops working.",
-      "The vault is copied once, encrypted, then the old copy on our servers is deleted. Big vaults take a while — a computer is faster than a phone. It resumes if interrupted.",
-      "Your other devices will ask for the new passphrase. Collaborators on a shared vault need it from you too.",
-      "The vault's 30-day file history isn't carried over.",
-      "If you lose the passphrase, we can't recover the cloud copy. Your notes on your devices are unaffected.",
+        ? t("Your notes and file names are encrypted on this device before upload. Nobody else — not even us — can read them in the cloud.")
+        : t("The whole vault is re-encrypted under the new passphrase. The old one stops working."),
+      t("The vault is copied once, encrypted, then the old copy on our servers is deleted. Big vaults take a while — a computer is faster than a phone. It resumes if interrupted."),
+      t("Your other devices will ask for the new passphrase. Collaborators on a shared vault need it from you too."),
+      t("The vault's 30-day file history isn't carried over."),
+      t("If you lose the passphrase, we can't recover the cloud copy. Your notes on your devices are unaffected."),
     ]) intro.createEl("li", { text: line });
 
     const status = this.contentEl.createEl("p", { cls: "obsync-muted" });
     const go = (): HTMLButtonElement => submit;
     const refresh = () => {
       const problem = passphraseProblem(this.passphrase)
-        ?? (this.passphrase !== this.confirmation ? "The two passphrases don't match yet." : null);
+        ?? (this.passphrase !== this.confirmation ? t("The two passphrases don't match yet.") : null);
       status.setText(problem ?? "Ready.");
       go().disabled = problem !== null;
     };
 
-    new Setting(this.contentEl).setName(encrypting ? "Passphrase" : "New passphrase").addText((text) => {
+    new Setting(this.contentEl).setName(encrypting ? t("Passphrase") : t("New passphrase")).addText((text) => {
       text.inputEl.type = "password";
       text.onChange((value) => { this.passphrase = value; refresh(); });
     });
-    new Setting(this.contentEl).setName("Repeat it").addText((text) => {
+    new Setting(this.contentEl).setName(t("Repeat it")).addText((text) => {
       text.inputEl.type = "password";
       text.onChange((value) => { this.confirmation = value; refresh(); });
     });
 
     const buttons = this.contentEl.createDiv({ cls: "modal-button-container" });
-    const submit = buttons.createEl("button", { text: encrypting ? "Encrypt vault" : "Change passphrase", cls: "mod-cta" });
+    const submit = buttons.createEl("button", { text: encrypting ? t("Encrypt vault") : t("Change passphrase"), cls: "mod-cta" });
     submit.onclick = () => {
       const passphrase = this.passphrase;
       this.close();
       this.onSubmit(passphrase).catch((e: unknown) => {
-        new Notice(`Syncian: couldn't start — ${e instanceof Error ? e.message : String(e)}`, 10_000);
+        new Notice(`Syncian: ${t("couldn't start — {error}", { error: errorText(e) })}`, 10_000);
       });
     };
-    const cancel = buttons.createEl("button", { text: "Cancel" });
+    const cancel = buttons.createEl("button", { text: t("Cancel") });
     cancel.onclick = () => this.close();
     refresh();
   }

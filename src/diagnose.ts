@@ -2,6 +2,8 @@
 // says why it failed without saying which file it was. File names never leave
 // the device: only these traits and a code do.
 
+import { t, type Key } from "./i18n";
+
 export type ProblemCode =
   | "exists_hidden"   // "File already exists" for a file in a hidden (dot) folder
   | "exists_other"    // "File already exists", but Obsidian doesn't list the file
@@ -73,7 +75,8 @@ export function classify(message: string, traits: PathTraits | null): ProblemCod
   return "other";
 }
 
-const TEXT: Record<ProblemCode, { title: string; hint: string }> = {
+// English, as i18n keys. The support report keeps them in English.
+const TEXT = {
   exists_hidden: {
     title: "Hidden folder",
     hint: "These files are in a hidden folder (a name starting with a dot), which Obsidian can't write. Usually another device's settings folder: safe to ignore.",
@@ -118,10 +121,10 @@ const TEXT: Record<ProblemCode, { title: string; hint: string }> = {
     title: "Other",
     hint: "See the error line for details.",
   },
-};
+} as const satisfies Record<ProblemCode, { title: Key; hint: Key }>;
 
-export const problemTitle = (code: ProblemCode) => TEXT[code].title;
-export const problemHint = (code: ProblemCode) => TEXT[code].hint;
+export const problemTitle = (code: ProblemCode) => t(TEXT[code].title);
+export const problemHint = (code: ProblemCode) => t(TEXT[code].hint);
 
 // What goes to the server for the problems of one cycle: counts per kind of
 // problem and the traits that tell them apart. No names, no ids.
@@ -151,7 +154,7 @@ export function problemReport(problems: Problem[], context: { version: string; p
   const byCode = new Map<ProblemCode, Problem[]>();
   for (const p of problems) byCode.set(p.code, [...(byCode.get(p.code) ?? []), p]);
   for (const [code, list] of byCode) {
-    lines.push("", `${problemTitle(code)} (${code}): ${list.length}`);
+    lines.push("", `${TEXT[code].title} (${code}): ${list.length}`);
     for (const p of list.slice(0, 20)) lines.push(`  ${p.path ?? "(no name)"}`);
     if (list.length > 20) lines.push(`  …and ${list.length - 20} more`);
   }

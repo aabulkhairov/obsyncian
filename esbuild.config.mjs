@@ -31,6 +31,8 @@ const context = await esbuild.context({
     ...builtins,
   ],
   format: "cjs",
+  // Keep Cyrillic as is: escaped to \uXXXX it would triple the translations' size.
+  charset: "utf8",
   target: "es2021",
   logLevel: "info",
   sourcemap: prod ? false : "inline",

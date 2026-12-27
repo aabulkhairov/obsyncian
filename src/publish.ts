@@ -21,6 +21,7 @@
 import { BoardMarker, MermaidMarker, boardScene, boardText, dataUrlBytes, diagramFence, isBoardPath, mermaidSources, mermaidType, parseBoard, replaceMermaid, standaloneSvg, withReaderLineColors } from "./publishdiagrams";
 import { ApiError, isConnectionLoss, type ApiClient, type PublishObjectInput, type PublishPageInput, type PublishSiteInfo } from "./api";
 import { isExcluded, pool } from "./sync";
+import { errorText, t } from "./i18n";
 import { formatBytes, sha256Hex } from "./util";
 
 // --- server contract (keep in step with server/app/...) ---------------------
@@ -103,9 +104,9 @@ export function assignSlugs(paths: string[]): Map<string, string> {
 // what's wrong before a round trip.
 export function siteSlugProblem(slug: string): string | null {
   if (!SITE_SLUG_FORMAT.test(slug)) {
-    return "Use 2–49 characters: lowercase letters, digits and dashes, starting with a letter or digit.";
+    return t("Use 2–49 characters: lowercase letters, digits and dashes, starting with a letter or digit.");
   }
-  if (RESERVED_SITE_SLUGS.has(slug)) return "That address is reserved — pick another.";
+  if (RESERVED_SITE_SLUGS.has(slug)) return t("That address is reserved — pick another.");
   return null;
 }
 
@@ -850,8 +851,8 @@ export function describeChanges(changes: Map<string, PageChange>): string {
   let edited = 0;
   let added = 0;
   for (const c of changes.values()) c === "edited" ? edited++ : added++;
-  const parts = [edited ? `${edited} edited` : "", added ? `${added} new` : ""].filter(Boolean);
-  return parts.length ? `${parts.join(", ")} since the last update` : "";
+  const parts = [edited ? t("{n} edited", { n: edited }) : "", added ? t("{n} new", { n: added }) : ""].filter(Boolean);
+  return parts.length ? t("{changes} since the last update", { changes: parts.join(", ") }) : "";
 }
 
 // --- consent ----------------------------------------------------------------
@@ -934,7 +935,7 @@ export async function publishManifest(
     let known = 0;
     const batches = chunk(objects, MAX_OBJECTS_PER_PLAN);
     for (const [i, batch] of batches.entries()) {
-      onProgress({ phase: "planning", done: i, total: batches.length, text: "Checking what the server already has…" });
+      onProgress({ phase: "planning", done: i, total: batches.length, text: t("Checking what the server already has…") });
       const plan = await api.publishPlan(siteId, snapshot, batch);
       uploads.push(...plan.uploads);
       known += plan.known.length;
@@ -946,7 +947,7 @@ export async function publishManifest(
     const report = () =>
       onProgress({
         phase: "uploading", done: doneFiles, total: uploads.length,
-        text: `Uploading ${doneFiles}/${uploads.length} files (${formatBytes(doneBytes)} of ${formatBytes(totalBytes)})`,
+        text: t("Uploading {done}/{total} files ({size} of {totalSize})", { done: doneFiles, total: uploads.length, size: formatBytes(doneBytes), totalSize: formatBytes(totalBytes) }),
       });
     if (uploads.length) report();
     await pool(uploads, UPLOAD_CONCURRENCY, async (upload) => {
@@ -960,7 +961,7 @@ export async function publishManifest(
       // The PUT is signed for the planned length; a file edited since it was
       // hashed would be refused by storage anyway, with a less useful error.
       if (data.byteLength !== object.byte_size) {
-        throw new ApiError(0, "changed_while_publishing", `"${path}" changed while publishing — publish again to pick up the new version.`);
+        throw new ApiError(0, "changed_while_publishing", t("\"{path}\" changed while publishing — publish again to pick up the new version.", { path: path ?? "" }));
       }
       await api.putPublishObject(upload.put_url, data, object.content_type);
       doneFiles++;
@@ -978,7 +979,7 @@ export async function publishManifest(
     const final = i === chunks.length - 1;
     onProgress({
       phase: final ? "finishing" : "saving", done: i, total: chunks.length,
-      text: final ? "Going live…" : `Sending pages ${i + 1}/${chunks.length}…`,
+      text: final ? t("Going live…") : t("Sending pages {done}/{total}…", { done: i + 1, total: chunks.length }),
     });
     // The final call always carries the landing, an empty one included, so
     // deleting PUBLISH.md takes it off the sign-in page.
@@ -998,13 +999,13 @@ export async function publishManifest(
       const retry = missing.map((d) => byDigest.get(d)).filter((o): o is PublishObjectInput => !!o);
       if (!retry.length) throw e;
       await planAndUpload(retry);
-      onProgress({ phase: "finishing", done: i, total: chunks.length, text: "Going live…" });
+      onProgress({ phase: "finishing", done: i, total: chunks.length, text: t("Going live…") });
       result = await api.publishCommit(siteId, body);
     }
   }
 
   if (!result || !("published" in result)) throw new Error("The server didn't confirm the publication.");
-  onProgress({ phase: "finishing", done: chunks.length, total: chunks.length, text: "Published" });
+  onProgress({ phase: "finishing", done: chunks.length, total: chunks.length, text: t("Published") });
   return { site: result, uploaded, skippedKnown: known, pages: manifest.pages.length };
 }
 
@@ -1044,31 +1045,31 @@ const UPGRADE_HINT = "To raise it, open the Obsyncian bot and run /upgrade, or s
 // What to tell the author when a publish (or a site operation) fails. Billing
 // limits name the way out; protocol errors say plainly that it's a bug.
 export function publishErrorMessage(e: unknown): string {
-  if (isConnectionLoss(e)) return "No connection to the server. Nothing changed on your site — try again when you're back online.";
-  if (!(e instanceof ApiError)) return e instanceof Error ? e.message : String(e);
+  if (isConnectionLoss(e)) return t("No connection to the server. Nothing changed on your site — try again when you're back online.");
+  if (!(e instanceof ApiError)) return errorText(e);
   switch (e.code) {
     case "publish_not_on_plan":
-      return `Publishing is available on paid plans. ${UPGRADE_HINT}`;
+      return `${t("Publishing is available on paid plans.")} ${t(UPGRADE_HINT)}`;
     case "publish_site_limit_reached":
-      return `${e.message} Delete a site you no longer need, or upgrade. ${UPGRADE_HINT}`;
+      return `${errorText(e)} ${t("Delete a site you no longer need, or upgrade.")} ${t(UPGRADE_HINT)}`;
     case "private_sites_not_on_plan":
-      return `Private sites are available on Standard and Plus. Switch Private off to keep the site public, or upgrade. ${UPGRADE_HINT}`;
+      return `${t("Private sites are available on Standard and Plus. Switch Private off to keep the site public, or upgrade.")} ${t(UPGRADE_HINT)}`;
     case "publish_bytes_exceeded":
-      return `This publication is bigger than your plan's publishing allowance. Unselect some notes or large attachments, or upgrade. ${UPGRADE_HINT}`;
+      return `${t("This publication is bigger than your plan's publishing allowance. Unselect some notes or large attachments, or upgrade.")} ${t(UPGRADE_HINT)}`;
     case "file_too_large":
-      return `${e.message} Remove that attachment from the selected notes, or upgrade. ${UPGRADE_HINT}`;
+      return `${errorText(e)} ${t("Remove that attachment from the selected notes, or upgrade.")} ${t(UPGRADE_HINT)}`;
     case "too_many_objects":
     case "too_many_pages":
-      return `The server refused a batch as too large (${e.message}). Your site wasn't changed — please update Syncian, and report this if it persists.`;
+      return t("The server refused a batch as too large ({error}). Your site wasn't changed — please update Syncian, and report this if it persists.", { error: e.message });
     case "nothing_to_publish":
-      return "Nothing is selected for this site — choose some notes first.";
+      return t("Nothing is selected for this site — choose some notes first.");
     case "missing_uploads":
-      return "Some files didn't reach storage even after a retry. Your site wasn't changed — try publishing again.";
+      return t("Some files didn't reach storage even after a retry. Your site wasn't changed — try publishing again.");
     case "payment_required":
-      return `Your account has no active plan. ${UPGRADE_HINT}`;
+      return `${t("Your account has no active plan.")} ${t(UPGRADE_HINT)}`;
     case "not_found":
-      return "This site no longer exists on the server — it may have been deleted elsewhere.";
+      return t("This site no longer exists on the server — it may have been deleted elsewhere.");
     default:
-      return e.message;
+      return errorText(e);
   }
 }

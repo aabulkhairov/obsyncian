@@ -1,9 +1,8 @@
 // Obsyncian Publish in the plugin's UI: the "Publish" section of Settings →
 // Syncian, and the modals it opens (site form, note picker, consent,
 // progress). The pipeline itself lives in publish.ts.
-//
-// English only, like the rest of the plugin.
 import { App, Modal, Notice, Setting, TFile, loadMermaid } from "obsidian";
+import { errorText, t, tn } from "./i18n";
 import { isBoardPath, mermaidRenderId, mermaidWithTheme } from "./publishdiagrams";
 import { ApiError, type PublishSiteInfo, type PublishSiteParams } from "./api";
 import type ObsyncPlugin from "./main";
@@ -33,7 +32,7 @@ import { formatBytes } from "./util";
 export function obsidianSource(app: App): PublishSource {
   const file = (path: string): TFile => {
     const f = app.vault.getAbstractFileByPath(path);
-    if (!(f instanceof TFile)) throw new Error(`"${path}" is no longer in the vault.`);
+    if (!(f instanceof TFile)) throw new Error(t("\"{path}\" is no longer in the vault.", { path }));
     return f;
   };
   return {
@@ -109,28 +108,28 @@ function hasSelection(sel: PublishSelection): boolean {
 }
 
 function statusLabel(site: PublishSiteInfo): string {
-  if (site.status === "live") return "Live";
-  if (site.status === "disabled") return "Disabled — the plan that published it has lapsed";
-  return site.last_published_at ? "Offline" : "Not published yet";
+  if (site.status === "live") return t("Live");
+  if (site.status === "disabled") return t("Disabled — the plan that published it has lapsed");
+  return site.last_published_at ? t("Offline") : t("Not published yet");
 }
 
 function relativeDate(iso: string | null): string {
   if (!iso) return "";
   const ms = Date.now() - Date.parse(iso);
   const min = Math.round(ms / 60_000);
-  if (min < 1) return "just now";
-  if (min < 60) return `${min}m ago`;
+  if (min < 1) return t("just now");
+  if (min < 60) return t("{n}m ago", { n: min });
   const hr = Math.round(min / 60);
-  if (hr < 24) return `${hr}h ago`;
-  return `${Math.round(hr / 24)}d ago`;
+  if (hr < 24) return t("{n}h ago", { n: hr });
+  return t("{n}d ago", { n: Math.round(hr / 24) });
 }
 
 async function copyToClipboard(text: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(text);
-    new Notice("Syncian: link copied.");
+    new Notice(`Syncian: ${t("link copied.")}`);
   } catch {
-    new Notice(`Syncian: couldn't copy — the link is ${text}`);
+    new Notice(`Syncian: ${t("couldn't copy — the link is {url}", { url: text })}`);
   }
 }
 
@@ -169,15 +168,14 @@ export class PublishSettingsSection {
     containerEl.createEl("p", {
       cls: "setting-item-description",
       text:
-        "Publish notes you choose as a website at obsyncian.com/p/<name>. Only the notes you pick (and the images they show) " +
-        "are published — as a readable copy. Everything else stays where it is" +
-        (s.vaultKeyCheck ? ", end-to-end encrypted." : "."),
+        t("Publish notes you choose as a website at obsyncian.com/p/<name>. Only the notes you pick (and the images they show) are published — as a readable copy.") + " " +
+        (s.vaultKeyCheck ? t("Everything else stays where it is, end-to-end encrypted.") : t("Everything else stays where it is.")),
     });
 
     const state = this.state;
     if ("error" in state) {
-      new Setting(containerEl).setDesc(`Couldn't load your sites: ${state.error}`).addButton((btn) =>
-        btn.setButtonText("Retry").onClick(() => {
+      new Setting(containerEl).setDesc(t("Couldn't load your sites: {error}", { error: state.error })).addButton((btn) =>
+        btn.setButtonText(t("Retry")).onClick(() => {
           this.reset();
           this.rerender();
         })
@@ -193,19 +191,19 @@ export class PublishSettingsSection {
     if (elsewhere) {
       containerEl.createEl("p", {
         cls: "setting-item-description",
-        text: `${elsewhere} more site${elsewhere === 1 ? "" : "s"} on your account publish${elsewhere === 1 ? "es" : ""} from another vault — update ${elsewhere === 1 ? "it" : "them"} from a device that syncs that vault.`,
+        text: tn("{n} more site on your account publishes from another vault — update it from a device that syncs that vault.|{n} more sites on your account publish from another vault — update them from a device that syncs that vault.", elsewhere),
       });
     }
 
     new Setting(containerEl)
-      .setName(mine.length ? "Create another site" : "Create a site")
-      .setDesc(mine.length ? "" : "Pick an address and a title; you choose which notes go on it next.")
+      .setName(mine.length ? t("Create another site") : t("Create a site"))
+      .setDesc(mine.length ? "" : t("Pick an address and a title; you choose which notes go on it next."))
       .addButton((btn) =>
-        btn.setButtonText("Create site…").onClick(() =>
+        btn.setButtonText(t("Create site…")).onClick(() =>
           new SiteFormModal(this.plugin.app, null, this.plugin.app.vault.getName(), async (params) => {
             const site = await this.plugin.api.createPublishSite(s.vaultId, params);
             this.upsert(site);
-            new Notice(`Syncian: site "${site.title}" created. Choose the notes it publishes next.`);
+            new Notice(`Syncian: ${t("site \"{name}\" created. Choose the notes it publishes next.", { name: site.title })}`);
             new NotePickerModal(this.plugin, site, () => this.rerender()).open();
           }).open()
         )
@@ -246,9 +244,9 @@ export class PublishSettingsSection {
     const published = !!site.last_published_at;
     const facts = [
       statusLabel(site),
-      site.visibility === "gated" ? "Private" : "",
-      published ? `${site.page_count} page${site.page_count === 1 ? "" : "s"}, ${formatBytes(site.total_bytes)}` : "",
-      published ? `updated ${relativeDate(site.last_published_at)}` : "",
+      site.visibility === "gated" ? t("Private") : "",
+      published ? `${tn("{n} page|{n} pages", site.page_count)}, ${formatBytes(site.total_bytes)}` : "",
+      published ? t("updated {when}", { when: relativeDate(site.last_published_at) }) : "",
     ].filter(Boolean);
 
     const head = new Setting(containerEl).setName(site.title).setDesc(
@@ -259,16 +257,16 @@ export class PublishSettingsSection {
         if (site.visibility === "gated" && site.access) {
           f.createEl("br");
           const { pending, approved, manage_url } = site.access;
-          const waiting = pending ? `${pending} new request${pending === 1 ? "" : "s"}` : "No new requests";
-          f.appendText(`${waiting} · ${approved} reader${approved === 1 ? "" : "s"} approved · `);
-          f.createEl("a", { text: "Manage access ↗", href: manage_url });
+          const waiting = pending ? tn("{n} new request|{n} new requests", pending) : t("No new requests");
+          f.appendText(`${waiting} · ${tn("{n} reader approved|{n} readers approved", approved)} · `);
+          f.createEl("a", { text: t("Manage access ↗"), href: manage_url });
         }
       })
     );
     head.settingEl.addClass("obsync-publish-site");
     head
-      .addExtraButton((b) => b.setIcon("copy").setTooltip("Copy link").onClick(() => void copyToClipboard(site.url)))
-      .addExtraButton((b) => b.setIcon("external-link").setTooltip("Open site").onClick(() => window.open(site.url)));
+      .addExtraButton((b) => b.setIcon("copy").setTooltip(t("Copy link")).onClick(() => void copyToClipboard(site.url)))
+      .addExtraButton((b) => b.setIcon("external-link").setTooltip(t("Open site")).onClick(() => window.open(site.url)));
 
     const selected = hasSelection(local.selection)
       ? (() => {
@@ -276,23 +274,23 @@ export class PublishSettingsSection {
           const changed = describeChanges(
             changesSincePublish(obsidianSource(this.plugin.app).files(), local.selection, site.last_published_at, local.consented)
           );
-          return `${est.notes} note${est.notes === 1 ? "" : "s"} selected${changed ? ` · ${changed}` : ""}`;
+          return `${tn("{n} note selected|{n} notes selected", est.notes)}${changed ? ` · ${changed}` : ""}`;
         })()
-      : "No notes chosen yet.";
+      : t("No notes chosen yet.");
     const actions = new Setting(containerEl).setDesc(selected);
     actions.settingEl.addClass("obsync-publish-actions");
     actions
-      .addButton((btn) => btn.setButtonText("Choose notes…").onClick(() => new NotePickerModal(this.plugin, site, () => this.rerender()).open()))
+      .addButton((btn) => btn.setButtonText(t("Choose notes…")).onClick(() => new NotePickerModal(this.plugin, site, () => this.rerender()).open()))
       .addButton((btn) => {
-        btn.setButtonText(published ? "Update publication" : "Publish").setCta();
+        btn.setButtonText(published ? t("Update publication") : t("Publish")).setCta();
         if (!hasSelection(local.selection)) btn.setDisabled(true);
         btn.onClick(() => void runPublish(this.plugin, site, (updated) => this.upsert(updated)));
       })
       .addButton((btn) =>
-        btn.setButtonText("Edit…").onClick(() =>
+        btn.setButtonText(t("Edit…")).onClick(() =>
           new SiteFormModal(this.plugin.app, site, this.plugin.app.vault.getName(), async (params) => {
             this.upsert(await this.plugin.api.updatePublishSite(site.id, params));
-            new Notice("Syncian: site updated.");
+            new Notice(`Syncian: ${t("site updated.")}`);
           }).open()
         )
       );
@@ -300,11 +298,11 @@ export class PublishSettingsSection {
     if (published && site.status !== "disabled") {
       const goingOffline = site.status === "live";
       actions.addButton((btn) =>
-        btn.setButtonText(goingOffline ? "Take offline" : "Put back online").onClick(async () => {
+        btn.setButtonText(goingOffline ? t("Take offline") : t("Put back online")).onClick(async () => {
           try {
             const updated = await this.plugin.api.updatePublishSite(site.id, { status: goingOffline ? "draft" : "live" });
             this.upsert(updated);
-            new Notice(goingOffline ? "Syncian: site taken offline." : "Syncian: site is live again.");
+            new Notice(`Syncian: ${goingOffline ? t("site taken offline.") : t("site is live again.")}`);
           } catch (e) {
             new Notice(`Syncian: ${publishErrorMessage(e)}`, 10_000);
           }
@@ -313,13 +311,13 @@ export class PublishSettingsSection {
     }
 
     actions.addButton((btn) =>
-      btn.setButtonText("Delete").setWarning().onClick(() =>
+      btn.setButtonText(t("Delete")).setWarning().onClick(() =>
         new ConfirmDeleteModal(this.plugin.app, site, async () => {
           await this.plugin.api.deletePublishSite(site.id);
           delete this.plugin.settings.publishSites[String(site.id)];
           await this.plugin.saveSettings();
           this.remove(site.id);
-          new Notice(`Syncian: site "${site.title}" deleted.`);
+          new Notice(`Syncian: ${t("site \"{name}\" deleted.", { name: site.title })}`);
         }).open()
       )
     );
@@ -338,12 +336,12 @@ const running = new Set<number>();
 // upload → commit. One run per site at a time.
 export async function runPublish(plugin: ObsyncPlugin, site: PublishSiteInfo, onPublished: (site: PublishSiteInfo) => void): Promise<void> {
   if (running.has(site.id)) {
-    new Notice("Syncian: this site is already being published.");
+    new Notice(`Syncian: ${t("this site is already being published.")}`);
     return;
   }
   const local = localFor(plugin, site.id);
   if (!hasSelection(local.selection)) {
-    new Notice("Syncian: choose the notes this site publishes first.");
+    new Notice(`Syncian: ${t("choose the notes this site publishes first.")}`);
     return;
   }
 
@@ -357,17 +355,17 @@ export async function runPublish(plugin: ObsyncPlugin, site: PublishSiteInfo, on
       local,
       source: obsidianSource(plugin.app),
       ask: (m, fresh, grown) => {
-        progress.update("Waiting for your confirmation\u2026", 0, 0);
+        progress.update(t("Waiting for your confirmation…"), 0, 0);
         return askConsent(plugin, site, m, fresh, grown);
       },
       save: () => plugin.saveSettings(),
       onBuild: (done, total, phase) =>
-        progress.update(phase === "reading" ? `Reading notes ${done}/${total}\u2026` : `Hashing attachments ${done}/${total}\u2026`, done, total),
+        progress.update(phase === "reading" ? t("Reading notes {done}/{total}…", { done, total }) : t("Hashing attachments {done}/{total}…", { done, total }), done, total),
       onProgress: (p) => progress.update(p.text, p.done, p.total),
     });
     if (!outcome) {
       progress.close();
-      new Notice("Syncian: nothing was published.");
+      new Notice(`Syncian: ${t("nothing was published.")}`);
       return;
     }
     onPublished(outcome.site);
@@ -421,15 +419,15 @@ class SiteFormModal extends Modal {
 
   onOpen(): void {
     const { contentEl } = this;
-    this.titleEl.setText(this.site ? "Edit site" : "Create a site");
+    this.titleEl.setText(this.site ? t("Edit site") : t("Create a site"));
 
-    const slugSetting = new Setting(contentEl).setName("Address");
+    const slugSetting = new Setting(contentEl).setName(t("Address"));
     const updateSlugDesc = () => {
       const problem = this.params.slug ? siteSlugProblem(this.params.slug) : null;
       slugSetting.setDesc(
         problem ??
-          `obsyncian.com/p/${this.params.slug || "<name>"}` +
-            (this.site && this.params.slug !== this.site.slug ? " — links to the old address will stop working." : "")
+          `obsyncian.com/p/${this.params.slug || t("<name>")}` +
+            (this.site && this.params.slug !== this.site.slug ? ` — ${t("links to the old address will stop working.")}` : "")
       );
     };
     slugSetting.addText((text) =>
@@ -440,37 +438,36 @@ class SiteFormModal extends Modal {
     );
     updateSlugDesc();
 
-    new Setting(contentEl).setName("Title").setDesc("Shown at the top of every page.").addText((text) =>
+    new Setting(contentEl).setName(t("Title")).setDesc(t("Shown at the top of every page.")).addText((text) =>
       text.setValue(this.params.title).onChange((v) => (this.params.title = v))
     );
     // Goes on a private site's sign-in page, its preview image and link
     // previews (Telegram, social networks). The server caps it at 300.
     new Setting(contentEl)
-      .setName("Description")
-      .setDesc("Optional. A sentence or two about what's inside, shown in link previews.")
+      .setName(t("Description"))
+      .setDesc(t("Optional. A sentence or two about what's inside, shown in link previews."))
       .addTextArea((text) => {
-        text.setPlaceholder("Working notes on finding the first 100 customers").setValue(this.params.description)
+        text.setPlaceholder(t("Working notes on finding the first 100 customers")).setValue(this.params.description)
           .onChange((v) => (this.params.description = v));
         text.inputEl.maxLength = 300;
         text.inputEl.rows = 3;
       });
-    new Setting(contentEl).setName("Author").setDesc("Optional. How you're credited on the site.").addText((text) =>
-      text.setPlaceholder("Your name").setValue(this.params.author_label).onChange((v) => (this.params.author_label = v))
+    new Setting(contentEl).setName(t("Author")).setDesc(t("Optional. How you're credited on the site.")).addText((text) =>
+      text.setPlaceholder(t("Your name")).setValue(this.params.author_label).onChange((v) => (this.params.author_label = v))
     );
-    new Setting(contentEl).setName("Site language").setDesc("Language of the site's own labels (navigation, dates).").addDropdown((dd) =>
+    new Setting(contentEl).setName(t("Site language")).setDesc(t("Language of the site's own labels (navigation, dates).")).addDropdown((dd) =>
       dd.addOption("en", "English").addOption("ru", "Русский").setValue(this.params.locale).onChange((v) => (this.params.locale = v as "en" | "ru"))
     );
 
-    const privateSetting = new Setting(contentEl).setName("Private");
+    const privateSetting = new Setting(contentEl).setName(t("Private"));
     const updatePrivateDesc = () => {
       const wasPrivate = this.site?.visibility === "gated" && !!this.site.last_published_at;
       privateSetting.setDesc(
         this.params.visibility === "gated"
-          ? "Only readers you approve can read it. Everyone else sees a sign-in page with a Request access button; " +
-              "you approve in Telegram or on obsyncian.com. Never indexed by search engines."
+          ? t("Only readers you approve can read it. Everyone else sees a sign-in page with a Request access button; you approve in Telegram or on obsyncian.com. Never indexed by search engines.")
           : wasPrivate
-            ? "Off: the published notes become readable by anyone with the link."
-            : "Off: anyone with the link can read the site."
+            ? t("Off: the published notes become readable by anyone with the link.")
+            : t("Off: anyone with the link can read the site.")
       );
     };
     privateSetting.addToggle((t) =>
@@ -482,14 +479,14 @@ class SiteFormModal extends Modal {
     updatePrivateDesc();
 
     new Setting(contentEl).addButton((btn) =>
-      btn.setButtonText(this.site ? "Save" : "Create site").setCta().onClick(async () => {
+      btn.setButtonText(this.site ? t("Save") : t("Create site")).setCta().onClick(async () => {
         const problem = siteSlugProblem(this.params.slug);
         if (problem) {
           new Notice(`Syncian: ${problem}`);
           return;
         }
         if (!this.params.title.trim()) {
-          new Notice("Syncian: give the site a title.");
+          new Notice(`Syncian: ${t("give the site a title.")}`);
           return;
         }
         btn.setDisabled(true);
@@ -516,7 +513,7 @@ class SiteFormModal extends Modal {
 
 function siteFormError(e: unknown): string {
   if (e instanceof ApiError && e.code === "invalid" && /slug/i.test(e.message) && /taken/i.test(e.message)) {
-    return "That address is already taken — pick another.";
+    return t("That address is already taken — pick another.");
   }
   return publishErrorMessage(e);
 }
@@ -527,13 +524,12 @@ class ConfirmDeleteModal extends Modal {
   }
 
   onOpen(): void {
-    this.titleEl.setText(`Delete "${this.site.title}"?`);
+    this.titleEl.setText(t("Delete \"{name}\"?", { name: this.site.title }));
     this.contentEl.createEl("p", {
-      text: `${this.site.url} stops working immediately and everything published there is removed from our servers. ` +
-        "This can't be undone. The notes in your vault are not touched.",
+      text: t("{url} stops working immediately and everything published there is removed from our servers. This can't be undone. The notes in your vault are not touched.", { url: this.site.url }),
     });
     const buttons = this.contentEl.createDiv({ cls: "modal-button-container" });
-    const del = buttons.createEl("button", { text: "Delete site", cls: "mod-warning" });
+    const del = buttons.createEl("button", { text: t("Delete site"), cls: "mod-warning" });
     del.onclick = async () => {
       del.disabled = true;
       try {
@@ -544,7 +540,7 @@ class ConfirmDeleteModal extends Modal {
         new Notice(`Syncian: ${publishErrorMessage(e)}`, 10_000);
       }
     };
-    buttons.createEl("button", { text: "Cancel" }).onclick = () => this.close();
+    buttons.createEl("button", { text: t("Cancel") }).onclick = () => this.close();
   }
 
   onClose(): void {
@@ -601,11 +597,11 @@ class NotePickerModal extends Modal {
 
   onOpen(): void {
     const { contentEl } = this;
-    this.titleEl.setText(`Notes on "${this.site.title}"`);
+    this.titleEl.setText(t("Notes on \"{name}\"", { name: this.site.title }));
     this.modalEl.addClass("obsync-picker-modal");
     contentEl.createEl("p", {
       cls: "setting-item-description",
-      text: "Tick folders or single notes. Images and files the chosen notes show are published with them. Nothing goes online until you press Publish.",
+      text: t("Tick folders or single notes. Images and files the chosen notes show are published with them. Nothing goes online until you press Publish."),
     });
 
     const notes = this.files.map((f) => f.path).filter(isPublishablePage);
@@ -616,12 +612,12 @@ class NotePickerModal extends Modal {
     this.totalsEl = contentEl.createDiv({ cls: "obsync-picker-totals" });
 
     const buttons = contentEl.createDiv({ cls: "modal-button-container" });
-    buttons.createEl("button", { text: "Clear" }).onclick = () => {
+    buttons.createEl("button", { text: t("Clear") }).onclick = () => {
       this.picked = emptySelection();
       this.refresh();
     };
-    buttons.createEl("button", { text: "Cancel" }).onclick = () => this.close();
-    buttons.createEl("button", { text: "Save", cls: "mod-cta" }).onclick = async () => {
+    buttons.createEl("button", { text: t("Cancel") }).onclick = () => this.close();
+    buttons.createEl("button", { text: t("Save"), cls: "mod-cta" }).onclick = async () => {
       try {
         localFor(this.plugin, this.site.id).selection = this.picked;
         await this.plugin.saveSettings();
@@ -629,7 +625,7 @@ class NotePickerModal extends Modal {
         // A failure here used to vanish into an unhandled rejection, leaving
         // a Save button that seemed to do nothing.
         console.error("Syncian: saving the publish selection failed", e);
-        new Notice(`Syncian: couldn't save the selection — ${e instanceof Error ? e.message : String(e)}`, 15_000);
+        new Notice(`Syncian: ${t("couldn't save the selection — {error}", { error: errorText(e) })}`, 15_000);
         return;
       }
       this.close();
@@ -644,7 +640,7 @@ class NotePickerModal extends Modal {
     row.style.setProperty("--obsync-depth", String(depth));
     const caret = row.createSpan({ cls: "obsync-picker-caret", text: open ? "▾" : "▸" });
     const input = row.createEl("input", { type: "checkbox" });
-    row.createSpan({ text: folder.path === "" ? `${this.plugin.app.vault.getName()} (whole vault)` : folder.name });
+    row.createSpan({ text: folder.path === "" ? t("{name} (whole vault)", { name: this.plugin.app.vault.getName() }) : folder.name });
     const folderBadge = row.createSpan({ cls: "obsync-picker-change" });
     const children = parent.createDiv({ cls: "obsync-picker-children" });
     if (!open) children.hide();
@@ -660,7 +656,7 @@ class NotePickerModal extends Modal {
       fileRow.style.setProperty("--obsync-depth", String(depth + 1));
       const box = fileRow.createEl("input", { type: "checkbox" });
       const name = path.slice(path.lastIndexOf("/") + 1);
-      if (isBoardPath(name)) fileRow.createSpan({ cls: "obsync-picker-board", text: "✎", attr: { "aria-label": "Excalidraw board" } });
+      if (isBoardPath(name)) fileRow.createSpan({ cls: "obsync-picker-board", text: "✎", attr: { "aria-label": t("Excalidraw board") } });
       fileRow.createSpan({ text: pageName(name) });
       const badge = fileRow.createSpan({ cls: "obsync-picker-change" });
       box.onchange = () => this.toggle(path, box.checked);
@@ -683,7 +679,7 @@ class NotePickerModal extends Modal {
       this.paintSelection();
     } catch (e) {
       console.error("Syncian: updating the note picker failed", e);
-      this.totalsEl.setText(`Couldn't count the selection: ${e instanceof Error ? e.message : String(e)}`);
+      this.totalsEl.setText(t("Couldn't count the selection: {error}", { error: errorText(e) }));
     }
   }
 
@@ -696,18 +692,19 @@ class NotePickerModal extends Modal {
       input.indeterminate = picked > 0 && picked < files.length;
       if (key.endsWith("/")) {
         const changed = files.filter((p) => changes.has(p)).length;
-        badge.setText(changed ? `${changed} changed` : "");
+        badge.setText(changed ? t("{n} changed", { n: changed }) : "");
       } else {
-        badge.setText(changes.get(key) ?? "");
-        badge.toggleClass("is-new", changes.get(key) === "new");
+        const change = changes.get(key);
+        badge.setText(change ? t(change) : "");
+        badge.toggleClass("is-new", change === "new");
       }
     }
     const est = estimateSelection(this.files, this.picked, (path) => Object.keys(this.plugin.app.metadataCache.resolvedLinks[path] ?? {}));
     const others = est.attachments - est.images;
     this.totalsEl.setText(
-      `${est.notes} note${est.notes === 1 ? "" : "s"} · ${est.images} image${est.images === 1 ? "" : "s"}` +
-        (others ? ` · ${others} other file${others === 1 ? "" : "s"}` : "") +
-        ` · about ${formatBytes(est.bytes)}` +
+      `${tn("{n} note|{n} notes", est.notes)} · ${tn("{n} image|{n} images", est.images)}` +
+        (others ? ` · ${tn("{n} other file|{n} other files", others)}` : "") +
+        ` · ${t("about {size}", { size: formatBytes(est.bytes) })}` +
         (describeChanges(changes) ? ` · ${describeChanges(changes)}` : "")
     );
   }
@@ -741,53 +738,57 @@ export class ConsentModal extends Modal {
     const { contentEl } = this;
     const f = this.facts;
     const priv = f.site.visibility === "gated";
-    this.titleEl.setText(f.grown ? "Publish more notes?" : priv ? "Publish these notes?" : "Make these notes public?");
+    this.titleEl.setText(f.grown ? t("Publish more notes?") : priv ? t("Publish these notes?") : t("Make these notes public?"));
 
     contentEl.createEl("p", {
-      text: `You're about to publish ${f.notes} note${f.notes === 1 ? "" : "s"}` +
-        (f.attachments ? ` and ${f.attachments} attached file${f.attachments === 1 ? "" : "s"}` : "") +
-        ` (${formatBytes(f.bytes)}) to ${f.site.url}.`,
+      text: t("You're about to publish {what} ({size}) to {url}.", {
+        what: f.attachments
+          ? t("{notes} and {files}", { notes: tn("{n} note|{n} notes", f.notes), files: tn("{n} attached file|{n} attached files", f.attachments) })
+          : tn("{n} note|{n} notes", f.notes),
+        size: formatBytes(f.bytes),
+        url: f.site.url,
+      }),
     });
     const points = contentEl.createEl("ul");
     points.createEl("li", {
       text: priv
-        ? "The site is private: only people you approve can read them, after signing in. Search engines won't list them. If you make the site public later, anyone with the link can."
-        : "Anyone on the internet can read them, without an account. Search engines may list them.",
+        ? t("The site is private: only people you approve can read them, after signing in. Search engines won't list them. If you make the site public later, anyone with the link can.")
+        : t("Anyone on the internet can read them, without an account. Search engines may list them."),
     });
     points.createEl("li", {
       text: f.encrypted
-        ? "They leave end-to-end encryption. A readable copy — the text, images, note names and folder paths — is stored on Obsyncian's servers so it can be shown to visitors."
-        : "A readable copy — the text, images, note names and folder paths — is stored on Obsyncian's servers so it can be shown to visitors.",
+        ? t("They leave end-to-end encryption. A readable copy — the text, images, note names and folder paths — is stored on Obsyncian's servers so it can be shown to visitors.")
+        : t("A readable copy — the text, images, note names and folder paths — is stored on Obsyncian's servers so it can be shown to visitors."),
     });
     points.createEl("li", {
       text: f.encrypted
-        ? "The rest of your vault stays end-to-end encrypted, exactly as before. Only what's listed here is published."
-        : "Only what's listed here is published; the rest of your vault isn't shown to anyone.",
+        ? t("The rest of your vault stays end-to-end encrypted, exactly as before. Only what's listed here is published.")
+        : t("Only what's listed here is published; the rest of your vault isn't shown to anyone."),
     });
-    points.createEl("li", { text: "You can update or delete the site at any time, but copies visitors saved meanwhile can't be taken back." });
+    points.createEl("li", { text: t("You can update or delete the site at any time, but copies visitors saved meanwhile can't be taken back.") });
 
     if (f.grown) {
-      contentEl.createEl("p", { text: `New since you last agreed (${f.fresh.length}):` });
+      contentEl.createEl("p", { text: t("New since you last agreed ({n}):", { n: f.fresh.length }) });
       const list = contentEl.createEl("ul", { cls: "obsync-consent-list" });
       for (const path of f.fresh.slice(0, 15)) list.createEl("li", { text: path });
-      if (f.fresh.length > 15) list.createEl("li", { text: `…and ${f.fresh.length - 15} more` });
+      if (f.fresh.length > 15) list.createEl("li", { text: t("…and {n} more", { n: f.fresh.length - 15 }) });
     }
 
     const label = contentEl.createEl("label", { cls: "obsync-consent-check" });
     const check = label.createEl("input", { type: "checkbox" });
-    label.appendText(priv
-      ? " I understand: a readable copy of these notes goes to Obsyncian's servers, for the readers I approve."
-      : " I understand: these notes will be public on the internet.");
+    label.appendText(` ${priv
+      ? t("I understand: a readable copy of these notes goes to Obsyncian's servers, for the readers I approve.")
+      : t("I understand: these notes will be public on the internet.")}`);
 
     const buttons = contentEl.createDiv({ cls: "modal-button-container" });
-    const publish = buttons.createEl("button", { text: f.grown || priv ? "Publish" : "Make public and publish", cls: "mod-cta" });
+    const publish = buttons.createEl("button", { text: f.grown || priv ? t("Publish") : t("Make public and publish"), cls: "mod-cta" });
     publish.disabled = true;
     check.onchange = () => (publish.disabled = !check.checked);
     publish.onclick = () => {
       if (!check.checked) return;
       this.answer(true);
     };
-    buttons.createEl("button", { text: "Cancel" }).onclick = () => this.answer(false);
+    buttons.createEl("button", { text: t("Cancel") }).onclick = () => this.answer(false);
   }
 
   private answer(agreed: boolean): void {
@@ -819,8 +820,8 @@ class PublishProgressModal extends Modal {
   }
 
   onOpen(): void {
-    this.titleEl.setText(`Publishing "${this.site.title}"`);
-    this.textEl = this.contentEl.createDiv({ cls: "obsync-publish-progress-text", text: "Starting…" });
+    this.titleEl.setText(t("Publishing \"{name}\"", { name: this.site.title }));
+    this.textEl = this.contentEl.createDiv({ cls: "obsync-publish-progress-text", text: t("Starting…") });
     this.barEl = this.contentEl.createEl("progress", { cls: "obsync-publish-progress" });
   }
 
@@ -836,36 +837,38 @@ class PublishProgressModal extends Modal {
   }
 
   succeed(site: PublishSiteInfo, manifest: PublishManifest, uploaded: number): void {
-    const summary = `${manifest.pages.length} page${manifest.pages.length === 1 ? "" : "s"}` +
-      (manifest.attachments.length ? `, ${manifest.attachments.length} file${manifest.attachments.length === 1 ? "" : "s"} (${uploaded} uploaded, the rest unchanged)` : "");
+    const summary = tn("{n} page|{n} pages", manifest.pages.length) +
+      (manifest.attachments.length
+        ? `, ${tn("{n} file ({uploaded} uploaded, the rest unchanged)|{n} files ({uploaded} uploaded, the rest unchanged)", manifest.attachments.length, { uploaded })}`
+        : "");
     const skipped = manifest.skipped.length
-      ? ` ${manifest.skipped.length} linked file${manifest.skipped.length === 1 ? "" : "s"} couldn't be read and show${manifest.skipped.length === 1 ? "s" : ""} as missing.`
+      ? ` ${tn("{n} linked file couldn't be read and shows as missing.|{n} linked files couldn't be read and show as missing.", manifest.skipped.length)}`
       : "";
-    const offline = site.status === "live" ? "" : " The site is offline, so visitors won't see this until it's back online.";
+    const offline = site.status === "live" ? "" : ` ${t("The site is offline, so visitors won't see this until it's back online.")}`;
     if (this.closed) {
-      new Notice(`Syncian: published ${site.url} — ${summary}.${skipped}${offline}`, 10_000);
+      new Notice(`Syncian: ${t("published {url}", { url: site.url })} — ${summary}.${skipped}${offline}`, 10_000);
       return;
     }
-    this.titleEl.setText("Published");
+    this.titleEl.setText(t("Published"));
     this.contentEl.empty();
     this.contentEl.createEl("p", { text: `${summary}.${skipped}${offline}` });
     const link = this.contentEl.createEl("p").createEl("a", { text: site.url, href: site.url });
     link.setAttr("target", "_blank");
     const buttons = this.contentEl.createDiv({ cls: "modal-button-container" });
-    buttons.createEl("button", { text: "Copy link" }).onclick = () => void copyToClipboard(site.url);
-    buttons.createEl("button", { text: "Open site", cls: "mod-cta" }).onclick = () => window.open(site.url);
+    buttons.createEl("button", { text: t("Copy link") }).onclick = () => void copyToClipboard(site.url);
+    buttons.createEl("button", { text: t("Open site"), cls: "mod-cta" }).onclick = () => window.open(site.url);
   }
 
   fail(message: string): void {
     if (this.closed) {
-      new Notice(`Syncian: publishing "${this.site.title}" failed — ${message}`, 15_000);
+      new Notice(`Syncian: ${t("publishing \"{name}\" failed — {error}", { name: this.site.title, error: message })}`, 15_000);
       return;
     }
-    this.titleEl.setText("Publishing failed");
+    this.titleEl.setText(t("Publishing failed"));
     this.contentEl.empty();
     this.contentEl.createEl("p", { text: message });
     const buttons = this.contentEl.createDiv({ cls: "modal-button-container" });
-    buttons.createEl("button", { text: "Close" }).onclick = () => this.close();
+    buttons.createEl("button", { text: t("Close") }).onclick = () => this.close();
   }
 
   onClose(): void {

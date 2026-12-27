@@ -5,6 +5,7 @@ import { ConfigStore } from "./configstore";
 import { Codec } from "./codec";
 import { isMergeablePath, merge3Markers, mergeJson, mergeUnion, tryDecodeUtf8 } from "./merge";
 import { classify, pathTraits, type Problem, type ProblemCode, type Stage } from "./diagnose";
+import { t, tn } from "./i18n";
 import { conflictPath, creatableName, dirname, hasForbiddenNameChars, sha256Hex, windowsUnsafeName } from "./util";
 
 export interface IndexEntry {
@@ -509,9 +510,9 @@ export class SyncEngine {
       this.codec = await this.codecProvider();
       await this.detectLocalRenames();
       if (decision === "restore") await this.queueMissingForRestore();
-      this.cb.onStatus("pulling…");
+      this.cb.onStatus(t("pulling…"));
       await this.pull(report);
-      this.cb.onStatus("checking for changes…");
+      this.cb.onStatus(t("checking for changes…"));
       await this.push(report);
       // Once the account is over quota every further push fails identically,
       // so don't even attempt the config pass — the vault push already flagged
@@ -528,11 +529,11 @@ export class SyncEngine {
       // snapshot that stuck until some unrelated later render corrected it.
       this.running = false;
       this.cb.onStatus(
-        report.errors.length ? `errors (${report.errors.length})`
-          : report.interrupted ? `connection lost — ${report.interrupted} to finish next sync`
-          : report.heldDeletions ? `${report.heldDeletions} deletions on hold`
-          : this.problems().length ? `synced ${at} · ${this.problems().length} not synced`
-          : `synced ${at}`
+        report.errors.length ? t("errors ({n})", { n: report.errors.length })
+          : report.interrupted ? t("connection lost — {n} to finish next sync", { n: report.interrupted })
+          : report.heldDeletions ? tn("{n} deletion on hold|{n} deletions on hold", report.heldDeletions)
+          : this.problems().length ? `${t("synced {time}", { time: at })} · ${t("{n} not synced", { n: this.problems().length })}`
+          : t("synced {time}", { time: at })
       );
       return report;
     } catch (e) {
@@ -543,7 +544,7 @@ export class SyncEngine {
       if (e instanceof ApiError && e.code === "payment_required") {
         report.paymentRequired = true;
         this.running = false;
-        this.cb.onStatus("plan required — paused");
+        this.cb.onStatus(t("plan required — paused"));
         return report;
       }
       // The vault was encrypted from another device. Not an error either:
@@ -553,7 +554,7 @@ export class SyncEngine {
         if (vault) {
           report.vaultReplaced = vault;
           this.running = false;
-          this.cb.onStatus("vault encrypted — passphrase needed");
+          this.cb.onStatus(t("vault encrypted — passphrase needed"));
           return report;
         }
       }
@@ -564,7 +565,7 @@ export class SyncEngine {
       if (e instanceof ApiError && e.status === 404 && (await this.vaultIsGone())) {
         report.vaultGone = true;
         this.running = false;
-        this.cb.onStatus("cloud copy removed — your notes are safe here");
+        this.cb.onStatus(t("cloud copy removed — your notes are safe here"));
         return report;
       }
       // No connection at all: same as a transfer cut short, for the whole
@@ -572,19 +573,19 @@ export class SyncEngine {
       if (e instanceof ApiError && e.status === 401) {
         report.signedOut = true;
         this.running = false;
-        this.cb.onStatus("signed out — log in again");
+        this.cb.onStatus(t("signed out — log in again"));
         return report;
       }
       if (isConnectionLoss(e)) {
         report.offline = true;
         report.offlineReason = e instanceof Error ? e.message : String(e);
         this.running = false;
-        this.cb.onStatus("offline — will sync when the connection is back");
+        this.cb.onStatus(t("offline — will sync when the connection is back"));
         return report;
       }
       recordError(report, String(e));
       this.running = false;
-      this.cb.onStatus("sync failed");
+      this.cb.onStatus(t("sync failed"));
       throw e;
     } finally {
       this.running = false;
@@ -667,7 +668,7 @@ export class SyncEngine {
           this.state.cursor = Math.max(this.state.cursor, change.revision);
           processed++;
           if (processed % 5 === 0 || processed === total) {
-            this.cb.onStatus(progressText("pulling", processed, total));
+            this.cb.onStatus(progressText(t("pulling"), processed, total));
           }
           // Applying an already-known change (self-echo, matching hash) never
           // awaits real network/disk I/O, so a big run of them can process a
@@ -1280,10 +1281,10 @@ export class SyncEngine {
       report.merged++;
       new Notice(
         merged.union && merged.conflict
-          ? `Syncian: combined two versions of ${path} that had no shared history — where they differed both were kept, so check for duplicated lines.`
+          ? `Syncian: ${t("combined two versions of {path} that had no shared history — where they differed both were kept, so check for duplicated lines.", { path })}`
           : merged.conflict
-            ? `Syncian: merged concurrent edits in ${path} — review the conflict markers (search “<<<<<<<”).`
-            : `Syncian: auto-merged concurrent edits in ${path}.`
+            ? `Syncian: ${t("merged concurrent edits in {path} — review the conflict markers (search “<<<<<<<”).", { path })}`
+            : `Syncian: ${t("auto-merged concurrent edits in {path}.", { path })}`
       );
       return true;
     }
@@ -1296,7 +1297,7 @@ export class SyncEngine {
     await this.app.vault.createBinary(copy, plaintext);
     await adoptRemoteAsBase();
     report.conflicts++;
-    new Notice(`Syncian: conflict on ${path} — saved a conflict copy.`);
+    new Notice(`Syncian: ${t("conflict on {path} — saved a conflict copy.", { path })}`);
     return true;
   }
 
@@ -1377,7 +1378,7 @@ export class SyncEngine {
         });
         await this.saveConfigBase(change.file_id, path, plaintext);
         report.conflicts++;
-        new Notice(`Syncian: conflict on ${path} — saved a conflict copy.`);
+        new Notice(`Syncian: ${t("conflict on {path} — saved a conflict copy.", { path })}`);
         return;
       }
     }
@@ -1552,7 +1553,7 @@ export class SyncEngine {
         // "checking", not "pushing": this counts files looked at, nearly all
         // of them unchanged and skipped. What was actually sent is in the
         // report (↑ N uploaded).
-        this.cb.onStatus(progressText("checking", processed, localFiles.length));
+        this.cb.onStatus(progressText(t("checking"), processed, localFiles.length));
       }
       // See the matching comment in pull() — unchanged files skip instantly
       // (no real I/O to await), which can starve the renderer of a chance
