@@ -1,5 +1,5 @@
 import { App, Notice, Platform, TFile, normalizePath } from "obsidian";
-import { ApiClient, ApiError, ChangeRecord, CommitPayload, isConnectionLoss, type VaultInfo } from "./api";
+import { ApiClient, ApiError, ChangeRecord, CommitPayload, isInterruption, type VaultInfo } from "./api";
 import { BaseStore } from "./basestore";
 import { ConfigStore } from "./configstore";
 import { Codec } from "./codec";
@@ -576,7 +576,7 @@ export class SyncEngine {
         this.cb.onStatus(t("signed out — log in again"));
         return report;
       }
-      if (isConnectionLoss(e)) {
+      if (isInterruption(e)) {
         report.offline = true;
         report.offlineReason = e instanceof Error ? e.message : String(e);
         this.running = false;
@@ -944,7 +944,7 @@ export class SyncEngine {
           }
           blobs.set(fileId, bytes);
         } catch (e) {
-          if (isConnectionLoss(e)) {
+          if (isInterruption(e)) {
             offline = true;
             this.interruptedIds.add(fileId);
             report.interrupted++;
@@ -1728,7 +1728,7 @@ export class SyncEngine {
         // A server from before in-place renames insists on a blob: upload the
         // file under its new path instead — still one file with one history,
         // just not free.
-        if (!job.rename && !job.config && payload.ciphertext_hash && isConnectionLoss(result.err)) {
+        if (!job.rename && !job.config && payload.ciphertext_hash && isInterruption(result.err)) {
           this.unconfirmed.set(job.fileId, { hash: payload.ciphertext_hash, job });
         }
         if (job.rename && result.err instanceof ApiError && result.err.code === "missing_parameter") {
@@ -1759,7 +1759,7 @@ export class SyncEngine {
 
   private pushFailed(run: PushRun, job: PushJob, e: unknown): void {
     const report = run.report;
-    if (isConnectionLoss(e)) {
+    if (isInterruption(e)) {
       // The connection went away. Stop starting new uploads (and skip the
       // deletion pass); this file is simply still changed on the next sync.
       run.halted = true;
@@ -1856,8 +1856,8 @@ export class SyncEngine {
         const [fileId, entry] = chunk[i];
         const result = results[i];
         if ("err" in result) {
-          if (isConnectionLoss(result.err)) report.interrupted++;
-          if (result.err instanceof ApiError && result.err.code === "vault_encrypting") report.vaultFrozen = true;
+          if (isInterruption(result.err)) report.interrupted++;
+          else if (result.err instanceof ApiError && result.err.code === "vault_encrypting") report.vaultFrozen = true;
           else recordError(report, `delete ${entry.path}: ${result.err}`, entry.path, "push");
           continue;
         }

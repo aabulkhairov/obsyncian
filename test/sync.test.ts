@@ -1842,6 +1842,7 @@ describe("a lost connection", () => {
       "Request Failed. IOException unexpected end of stream on com.android.okhttp.Address@3a9a8b85",
       "Request Failed. UnknownHostException Unable to resolve host \"obsyncian.com\"",
       "Request Failed. SocketTimeoutException timeout",
+      "Request Failed. SSLHandshakeException connection closed",
       "The network connection was lost.",
       "The Internet connection appears to be offline.",
     ]) {
@@ -1849,6 +1850,8 @@ describe("a lost connection", () => {
     }
     expect(isConnectionLoss(new ApiError(0, "timeout", "No response after 10s"))).toBe(true);
     expect(isConnectionLoss(new ApiError(500, "http_error", "HTTP 500"))).toBe(false);
+    // A certificate this device refuses won't be accepted a minute later.
+    expect(isConnectionLoss(new Error("Request Failed. SSLHandshakeException java.security.cert.CertPathValidatorException: Trust anchor for certification path not found."))).toBe(false);
     expect(isConnectionLoss(new ApiError(403, "blob_get_failed", "Blob download failed: HTTP 403"))).toBe(false);
     expect(isConnectionLoss(new Error("Not an Obsyncian-encrypted blob (bad magic)."))).toBe(false);
   });
@@ -1890,6 +1893,70 @@ describe("a lost connection", () => {
     server.getBlob = real;
     await b.engine.sync();
     expect(b.vault.read("n.md")).toBe("x");
+  });
+
+  it.each([502, 503, 504])("a gateway's %i to a commit is not a failure of the files in it", async (status) => {
+    const { server, a, b } = setup();
+    const { ApiError } = await import("../src/api");
+    for (let i = 0; i < 25; i++) a.vault.write(`n${i}.md`, `note ${i}`);
+    const real = server.commitBatch.bind(server);
+    let calls = 0;
+    server.commitBatch = async () => { calls++; throw new ApiError(status, "http_error", `HTTP ${status}`); };
+    const cut = await a.engine.sync();
+    expect(cut?.errors).toEqual([]);
+    expect(cut?.reportable).toEqual([]);
+    expect(cut?.interrupted).toBeGreaterThan(0);
+    expect(calls).toBe(1); // the second batch waits for the next sync
+
+    server.commitBatch = real;
+    expect((await a.engine.sync())?.pushed).toBe(25);
+    await b.engine.sync();
+    expect(b.vault.snapshot()).toEqual(a.vault.snapshot());
+  });
+
+  it("an edit after a commit that landed behind a 502 doesn't conflict with itself", async () => {
+    const { server, a, b } = setup();
+    const { ApiError } = await import("../src/api");
+    a.vault.write("n.md", "one\n");
+    await a.engine.sync();
+    a.vault.write("n.md", "one\ntwo\n");
+    const real = server.commitBatch.bind(server);
+    server.commitBatch = async (v, commits) => {
+      await real(v, commits);
+      throw new ApiError(502, "http_error", "HTTP 502");
+    };
+    await a.engine.sync();
+    server.commitBatch = real;
+    a.vault.write("n.md", "one\ntwo changed\n");
+    const next = await a.engine.sync();
+    expect([next?.conflicts, next?.merged, next?.errors.length]).toEqual([0, 0, 0]);
+    expect(a.vault.snapshot()).toEqual({ "n.md": "one\ntwo changed\n" });
+    await b.engine.sync();
+    expect(b.vault.snapshot()).toEqual(a.vault.snapshot());
+  });
+
+  it("the server's own errors are still reported", async () => {
+    const { server, a } = setup();
+    const { ApiError } = await import("../src/api");
+    a.vault.write("n.md", "x");
+    server.commitBatch = async () => { throw new ApiError(500, "http_error", "HTTP 500"); };
+    expect((await a.engine.sync())?.errors).toEqual(["push n.md: Error: HTTP 500"]);
+  });
+
+  it("while sending deletions: no errors, and they go out on the next sync", async () => {
+    const { server, a, b } = setup();
+    for (let i = 0; i < 6; i++) a.vault.write(`n${i}.md`, `note ${i}`);
+    await a.engine.sync();
+    await b.engine.sync();
+    a.vault.delete("n0.md");
+    const real = server.commitBatch.bind(server);
+    server.commitBatch = async () => { throw suspended(); };
+    const cut = await a.engine.sync();
+    expect([cut?.interrupted, cut?.errors, cut?.reportable]).toEqual([1, [], []]);
+    server.commitBatch = real;
+    expect((await a.engine.sync())?.deletedRemote).toBe(1);
+    await b.engine.sync();
+    expect(b.vault.read("n0.md")).toBeNull();
   });
 
   it("mid-upload: stops uploading, deletes nothing, and finishes on the next sync", async () => {

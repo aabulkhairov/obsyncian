@@ -239,12 +239,24 @@ const CONNECTION_LOSS = new RegExp([
   "|Failed to fetch|NetworkError|Network request failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ENETUNREACH|socket hang up",
   "|NoRouteToHostException|UnknownHostException|ConnectException|SocketTimeoutException|SocketException|unexpected end of stream",
   "|Software caused connection abort",
+  // The handshake was cut off. One refused over a certificate names it instead,
+  // and stays an error: trying again wouldn't help.
+  "|SSLHandshakeException connection closed",
   "|network connection was lost|Internet connection appears to be offline|hostname could not be found|The request timed out",
 ].join(""), "i");
 
 export function isConnectionLoss(e: unknown): boolean {
   if (e instanceof ApiError) return e.code === "timeout";
   return CONNECTION_LOSS.test(e instanceof Error ? e.message : String(e));
+}
+
+// For sync, a gateway error from our API is the same "not yet": the proxy in
+// front of the server answered in its place, so nothing is wrong with the
+// files in the request, and a write may or may not have gone through. An error
+// the server itself explains has its own code; storage errors have theirs.
+export function isInterruption(e: unknown): boolean {
+  if (e instanceof ApiError && e.code === "http_error" && GATEWAY_STATUSES.has(e.status)) return true;
+  return isConnectionLoss(e);
 }
 
 export function withTimeout<T>(promise: Promise<T>, ms: number, label = ""): Promise<T> {
