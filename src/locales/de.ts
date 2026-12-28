@@ -113,7 +113,7 @@ export const de: Record<AnyKey, string> = {
   "Going live…": "Die Website geht online…",
   "Sending pages {done}/{total}…": "Seiten werden gesendet {done}/{total}…",
   "Published": "Veröffentlicht",
-  "To raise it, open the Obsyncian bot and run /upgrade, or see obsyncian.com/subscription.": "Um das Limit zu erhöhen, öffne den Obsyncian-Bot und sende /upgrade oder besuche obsyncian.com/subscription.",
+  "To raise it, open your account at obsyncian.com/account.": "Um das Limit zu erhöhen, öffne dein Konto auf obsyncian.com/account.",
   "No connection to the server. Nothing changed on your site — try again when you're back online.": "Keine Verbindung zum Server. An deiner Website hat sich nichts geändert — versuche es erneut, wenn du wieder online bist.",
   "Publishing is available on paid plans.": "Veröffentlichen ist in den kostenpflichtigen Tarifen verfügbar.",
   "Delete a site you no longer need, or upgrade.": "Lösche eine Website, die du nicht mehr brauchst, oder wechsle in einen größeren Tarif.",

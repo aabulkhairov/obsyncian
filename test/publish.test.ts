@@ -485,16 +485,16 @@ describe("publishing", () => {
     expect(fake.calls.commit).toHaveLength(0);
   });
 
-  it("fails a doomed publish at plan time with a pointer to /upgrade", async () => {
+  it("fails a doomed publish at plan time with a pointer to the account page", async () => {
     const src = bigVault(1, 1);
     const fake = new FakePublishApi();
     fake.bytesRemaining = 1;
     const err = await publishManifest(api(fake), fake.site.id, await buildManifest(src, sel([""])), src).catch((e: unknown) => e);
     expect((err as ApiError).code).toBe("publish_bytes_exceeded");
     expect(fake.calls.commit).toHaveLength(0);
-    expect(publishErrorMessage(err)).toMatch(/\/upgrade/);
+    expect(publishErrorMessage(err)).toMatch(/obsyncian\.com\/account/);
     for (const code of ["file_too_large", "publish_not_on_plan", "publish_site_limit_reached"]) {
-      expect(publishErrorMessage(new ApiError(403, code, "Limit."))).toMatch(/\/upgrade/);
+      expect(publishErrorMessage(new ApiError(403, code, "Limit."))).toMatch(/obsyncian\.com\/account/);
     }
     expect(publishErrorMessage(new ApiError(422, "too_many_pages", "x"))).toMatch(/update Syncian/);
   });

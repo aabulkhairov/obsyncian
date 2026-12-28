@@ -522,14 +522,14 @@ export class ObsyncSettingTab extends PluginSettingTab {
   // it comes from ("Telegram code", "Email code").
   private displayLogin(containerEl: HTMLElement): void {
     const s = this.plugin.settings;
-    const method: LoginMethod = this.loginMethod ?? s.loginMethod ?? (s.email ? "email" : "telegram");
+    const method: LoginMethod = this.loginMethod ?? s.loginMethod ?? "email";
 
     containerEl.createEl("p", {
       cls: "obsync-login-lead",
       text: t("Log in to sync this vault across your devices. The first day is free, no card needed."),
     });
     const tabs = containerEl.createDiv({ cls: "obsync-login-switch" });
-    for (const [value, label] of [["telegram", "Telegram"], ["email", t("Email")]] as const) {
+    for (const [value, label] of [["email", t("Email")], ["telegram", "Telegram"]] as const) {
       const tab = tabs.createEl("button", { text: label, cls: value === method ? "is-active" : "" });
       tab.setAttr("aria-pressed", String(value === method));
       tab.addEventListener("click", () => void this.switchLoginMethod(value));

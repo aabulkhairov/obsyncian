@@ -112,7 +112,7 @@ export const ru = {
   "Going live…": "Открываем сайт…",
   "Sending pages {done}/{total}…": "Отправляем страницы {done}/{total}…",
   "Published": "Опубликовано",
-  "To raise it, open the Obsyncian bot and run /upgrade, or see obsyncian.com/subscription.": "Чтобы увеличить лимит, откройте бота Obsyncian и отправьте /upgrade или зайдите на obsyncian.com/subscription.",
+  "To raise it, open your account at obsyncian.com/account.": "Чтобы увеличить лимит, откройте аккаунт на obsyncian.com/account.",
   "No connection to the server. Nothing changed on your site — try again when you're back online.": "Нет связи с сервером. На сайте ничего не изменилось — попробуйте ещё раз, когда появится интернет.",
   "Publishing is available on paid plans.": "Публикация доступна на платных тарифах.",
   "Delete a site you no longer need, or upgrade.": "Удалите ненужный сайт или перейдите на тариф побольше.",
