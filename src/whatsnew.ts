@@ -18,6 +18,19 @@ export function notesText(entry: ReleaseNote): string {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.66",
+    notes: [
+      "### 🔗 Site links that open where you are",
+      "If Syncian connects through the ru.obsyncian.com mirror, the link to your published site is now shown, copied and opened with the same address, so it works without editing it by hand.",
+    ].join("\n"),
+    translations: {
+      ru: [
+        "### 🔗 Ссылки на сайт, которые открываются там, где вы",
+        "Если Syncian работает через зеркало ru.obsyncian.com, ссылка на опубликованный сайт теперь показывается, копируется и открывается с тем же адресом, и её не нужно править вручную.",
+      ].join("\n"),
+    },
+  },
+  {
     version: "1.0.65",
     notes: [
       "### 📶 Calmer on a shaky connection",

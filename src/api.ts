@@ -285,6 +285,23 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, label = ""): Pro
 export const DEFAULT_SERVER_URL = "https://obsyncian.com";
 export const MIRROR_SERVER_URL = "https://ru.obsyncian.com";
 
+// A link the server gave out with its main address, rewritten to the address
+// of the server this device talks to when that is one of our mirrors
+// (ru.obsyncian.com, rus.obsyncian.com). Anything else is left alone: other
+// hosts, custom domains and people running their own server.
+export function linkOnServer(link: string, serverUrl: string): string {
+  try {
+    const server = new URL(serverUrl);
+    const target = new URL(link);
+    const mirror = server.hostname.endsWith(".obsyncian.com") && server.hostname !== "www.obsyncian.com";
+    if (!mirror || (target.hostname !== "obsyncian.com" && target.hostname !== "www.obsyncian.com")) return link;
+    target.hostname = server.hostname;
+    return target.toString();
+  } catch {
+    return link;
+  }
+}
+
 const stripSlash = (url: string) => url.trim().replace(/\/+$/, "");
 
 export function isUnreachable(e: unknown): boolean {
@@ -404,16 +421,26 @@ export class ApiClient {
     return this.req("POST", `/v1/vaults/${vaultId}/downloads`, { file_ids: fileIds });
   }
 
-  listPublishSites(): Promise<{ sites: PublishSiteInfo[] }> {
-    return this.req("GET", "/v1/publish/sites");
+  // The server names a site by its own address, obsyncian.com. Someone using
+  // the ru.obsyncian.com mirror can't open that one, so links shown, copied
+  // and opened in the plugin use the address of the server in use.
+  private onThisServer<T extends PublishSiteInfo>(site: T): T {
+    const url = linkOnServer(site.url, this.baseUrl());
+    const access = site.access ? { ...site.access, manage_url: linkOnServer(site.access.manage_url, this.baseUrl()) } : site.access;
+    return { ...site, url, access };
   }
 
-  createPublishSite(vaultId: string, params: PublishSiteParams): Promise<PublishSiteInfo> {
-    return this.req("POST", "/v1/publish/sites", { vault_id: vaultId, ...params });
+  async listPublishSites(): Promise<{ sites: PublishSiteInfo[] }> {
+    const res = await this.req<{ sites: PublishSiteInfo[] }>("GET", "/v1/publish/sites");
+    return { ...res, sites: res.sites.map((s) => this.onThisServer(s)) };
   }
 
-  updatePublishSite(siteId: number, params: PublishSiteParams): Promise<PublishSiteInfo> {
-    return this.req("PATCH", `/v1/publish/sites/${siteId}`, params);
+  async createPublishSite(vaultId: string, params: PublishSiteParams): Promise<PublishSiteInfo> {
+    return this.onThisServer(await this.req<PublishSiteInfo>("POST", "/v1/publish/sites", { vault_id: vaultId, ...params }));
+  }
+
+  async updatePublishSite(siteId: number, params: PublishSiteParams): Promise<PublishSiteInfo> {
+    return this.onThisServer(await this.req<PublishSiteInfo>("PATCH", `/v1/publish/sites/${siteId}`, params));
   }
 
   deletePublishSite(siteId: number): Promise<void> {
@@ -426,8 +453,9 @@ export class ApiClient {
 
   // The final call also confirms every new upload against storage before it
   // promotes, so it gets the longer allowance too.
-  publishCommit(siteId: number, body: PublishCommitBody): Promise<PublishCommitResult> {
-    return this.req("POST", `/v1/publish/sites/${siteId}/commit`, body, true, body.final ? PUBLISH_FINAL_TIMEOUT_MS : BATCH_TIMEOUT_MS);
+  async publishCommit(siteId: number, body: PublishCommitBody): Promise<PublishCommitResult> {
+    const res = await this.req<PublishCommitResult>("POST", `/v1/publish/sites/${siteId}/commit`, body, true, body.final ? PUBLISH_FINAL_TIMEOUT_MS : BATCH_TIMEOUT_MS);
+    return "published" in res && res.published ? this.onThisServer(res) : res;
   }
 
   reportError(payload: { message: string; context: string; plugin_version: string; platform: string; problems?: unknown[] }): Promise<void> {
