@@ -1,6 +1,6 @@
 {
   "name": "obsync",
-  "version": "1.0.64",
+  "version": "1.0.65",
   "description": "Affordable end-to-end encrypted vault sync for Obsidian",
   "main": "main.js",
   "scripts": {
