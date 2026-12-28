@@ -18,6 +18,27 @@ export function notesText(entry: ReleaseNote): string {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.65",
+    notes: [
+      "### 📶 Calmer on a shaky connection",
+      "When the connection drops while your notes are being sent, or something between your device and our server answers with a momentary error, Syncian now finishes the job on the next sync instead of listing every file as failed. An edit made right after such a break no longer conflicts with your own earlier version.",
+    ].join("\n"),
+    translations: {
+      ru: [
+        "### 📶 Спокойнее при плохой связи",
+        "Если связь пропала во время отправки заметок или по пути к серверу случился кратковременный сбой, Syncian закончит отправку при следующей синхронизации и не станет показывать ошибку на каждом файле. Правка сразу после такого сбоя больше не конфликтует с вашей же предыдущей версией.",
+      ].join("\n"),
+      de: [
+        "### 📶 Gelassener bei wackliger Verbindung",
+        "Wenn die Verbindung beim Senden deiner Notizen abbricht oder unterwegs zum Server kurz etwas hakt, beendet Syncian die Arbeit bei der nächsten Synchronisierung, statt jede Datei als fehlgeschlagen zu melden. Eine Änderung direkt danach gerät nicht mehr mit deiner eigenen früheren Version in Konflikt.",
+      ].join("\n"),
+      fr: [
+        "### 📶 Plus serein quand la connexion est instable",
+        "Si la connexion est coupée pendant l'envoi de vos notes, ou si une erreur passagère survient en route vers notre serveur, Syncian termine à la synchronisation suivante au lieu de signaler chaque fichier en échec. Une modification faite juste après n'entre plus en conflit avec votre propre version précédente.",
+      ].join("\n"),
+    },
+  },
+  {
     version: "1.0.64",
     notes: [
       "### 🌐 Syncian in Russian, German and French",
