@@ -25,6 +25,7 @@ import { landingPaths,
   siteSlugProblem,
   stripFrontmatter,
   isPublicNote,
+  accessLabels,
   type PublishSelection,
   type PublishSource,
   type SourceFile, changesSincePublish, describeChanges } from "../src/publish";
@@ -313,6 +314,36 @@ describe("manifest", () => {
     expect(byPath["Book/Chapter 2.md"]).not.toHaveProperty("public");
     expect(byPath["Book/Chapter 3.md"]).not.toHaveProperty("public");
     expect(byPath["Book/Chapter 1.md"].content_markdown).not.toMatch(/public:/);
+  });
+
+  it("reads the access property in every form Obsidian writes it", () => {
+    const labels = (yaml: string) => accessLabels(`---\n${yaml}\n---\nbody`);
+    expect(labels("access: декабрь 26")).toEqual(["декабрь 26"]);
+    expect(labels("access: декабрь 26, январь 27")).toEqual(["декабрь 26", "январь 27"]);
+    expect(labels("access: [декабрь 26, \"январь, 27\"]")).toEqual(["декабрь 26", "январь, 27"]);
+    expect(labels("access:\n  - декабрь 26\n  - \"январь  27\" # paid\ntags:\n  - x")).toEqual(["декабрь 26", "январь 27"]);
+    expect(labels("access:\n- all\ntitle: x")).toEqual(["all"]);
+    expect(labels("Access: 'all' # everyone")).toEqual(["all"]);
+    expect(labels("access: C# course")).toEqual(["C# course"]);
+    expect(labels("access: 2027-01\npublic: true")).toEqual(["2027-01"]);
+    expect(accessLabels("\ufeff---\r\naccess: a\r\n---\r\nbody")).toEqual(["a"]);
+    for (const none of ["access:", "access: \"\"", "accessible: a", "meta:\n  access: a", "access:\ntags:\n  - x"]) {
+      expect(labels(none)).toEqual([]);
+    }
+    expect(accessLabels("access: a\n")).toEqual([]);
+  });
+
+  it("sends the access labels of notes and boards, and nothing for the rest", async () => {
+    const src = new MemorySource()
+      .note("Club/December.md", "---\naccess: декабрь 26\n---\ntext")
+      .note("Club/Rules.md", "text")
+      .note("Club/Board.excalidraw.md", "---\nexcalidraw-plugin: parsed\naccess: [all]\n---\n# Excalidraw Data\n## Drawing\n```json\n{\"type\":\"excalidraw\",\"elements\":[]}\n```\n");
+    const m = await buildManifest(src, sel([""]));
+    const byPath = Object.fromEntries(m.pages.map((p) => [p.path, p]));
+    expect(byPath["Club/December.md"].access).toEqual(["декабрь 26"]);
+    expect(byPath["Club/December.md"].content_markdown).not.toMatch(/access:/);
+    expect(byPath["Club/Board.excalidraw.md"].access).toEqual(["all"]);
+    expect(byPath["Club/Rules.md"]).not.toHaveProperty("access");
   });
 
   it("falls back to the file name for a title", async () => {

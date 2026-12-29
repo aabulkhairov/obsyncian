@@ -146,7 +146,8 @@ export interface PublishPlanResult {
 
 // One page of a snapshot (PublishSnapshot#normalize). `public` is the note's
 // own `public: true` frontmatter: on a Private site it opens that note to
-// everyone, no access request needed. Left out otherwise.
+// everyone, no access request needed. Left out otherwise. `access` is its
+// `access:` property (see accessLabels), left out when it has none.
 export interface PublishPageInput {
   path: string;
   slug: string;
@@ -159,6 +160,7 @@ export interface PublishPageInput {
   source_modified_at?: string;
   content_markdown: string;
   public?: true;
+  access?: string[];
 }
 
 export interface PublishCommitBody {
