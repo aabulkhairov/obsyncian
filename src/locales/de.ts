@@ -471,4 +471,13 @@ export const de: Record<AnyKey, string> = {
   "MB": "MB",
   "GB": "GB",
   "TB": "TB",
+  // whiteboardpaste.ts
+  "canvas saved to your vault. It shows in full on your published site.": "Canvas im Vault gespeichert. Vollständig zu sehen ist er auf deiner veröffentlichten Website.",
+  "{n} picture couldn't be copied from Claude.|{n} pictures couldn't be copied from Claude.": "{n} Bild konnte nicht aus Claude kopiert werden.|{n} Bilder konnten nicht aus Claude kopiert werden.",
+  "couldn't save the canvas, so only its text was pasted.": "Canvas konnte nicht gespeichert werden, daher wurde nur der Text eingefügt.",
+  "Canvas": "Canvas",
+  "Canvas from Claude": "Canvas aus Claude",
+  "This canvas can't be read.": "Dieser Canvas kann nicht gelesen werden.",
+  "A canvas from Claude. It is drawn on your published site; keep the block below as it is.": "Ein Canvas aus Claude. Er wird auf deiner veröffentlichten Website gezeichnet; lass den Block unten unverändert.",
+  "{n} item, shown on your published site|{n} items, shown on your published site": "{n} Element, zu sehen auf deiner veröffentlichten Website|{n} Elemente, zu sehen auf deiner veröffentlichten Website",
 };

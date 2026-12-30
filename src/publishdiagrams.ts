@@ -309,7 +309,7 @@ export function boardText(board: BoardSource): string {
 // --- Whiteboards --------------------------------------------------------------
 
 // A whiteboard made in Claude, saved in the vault as `Name.whiteboard.md`: a
-// note whose first ```json block holds
+// note whose first ```whiteboard (or ```json) block holds
 //
 //   { "type": "whiteboard", "version": 1,
 //     "order": ["e1", …],                      back to front
@@ -350,7 +350,7 @@ const isRecord = (v: unknown): v is Fields => !!v && typeof v === "object" && !A
 export function parseWhiteboard(text: string): WhiteboardSource | null {
   let data: unknown;
   try {
-    data = JSON.parse(/^```json[ \t]*\r?\n([\s\S]*?)\r?\n```/m.exec(text)?.[1] ?? "null");
+    data = JSON.parse(/^```(?:whiteboard|json)[ \t]*\r?\n([\s\S]*?)\r?\n```/m.exec(text)?.[1] ?? "null");
   } catch {
     return null;
   }
