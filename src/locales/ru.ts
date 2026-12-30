@@ -213,6 +213,7 @@ export const ru = {
   "couldn't save the selection — {error}": "не удалось сохранить выбор — {error}",
   "{name} (whole vault)": "{name} (всё хранилище)",
   "Excalidraw board": "Доска Excalidraw",
+  "Whiteboard": "Доска",
   "Couldn't count the selection: {error}": "Не удалось посчитать выбранное: {error}",
   "{n} changed": "изменений: {n}",
   "{n} note|{n} notes": "{n} заметка|{n} заметки|{n} заметок",

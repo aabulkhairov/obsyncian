@@ -3,7 +3,7 @@
 // progress). The pipeline itself lives in publish.ts.
 import { App, Modal, Notice, Setting, TFile, loadMermaid } from "obsidian";
 import { errorText, t, tn } from "./i18n";
-import { isBoardPath, mermaidRenderId, mermaidWithTheme } from "./publishdiagrams";
+import { isBoardPath, isWhiteboardPath, mermaidRenderId, mermaidWithTheme } from "./publishdiagrams";
 import { ApiError, type PublishSiteInfo, type PublishSiteParams } from "./api";
 import type ObsyncPlugin from "./main";
 import {
@@ -656,7 +656,7 @@ class NotePickerModal extends Modal {
       fileRow.style.setProperty("--obsync-depth", String(depth + 1));
       const box = fileRow.createEl("input", { type: "checkbox" });
       const name = path.slice(path.lastIndexOf("/") + 1);
-      if (isBoardPath(name)) fileRow.createSpan({ cls: "obsync-picker-board", text: "✎", attr: { "aria-label": t("Excalidraw board") } });
+      if (isBoardPath(name)) fileRow.createSpan({ cls: "obsync-picker-board", text: "✎", attr: { "aria-label": isWhiteboardPath(name) ? t("Whiteboard") : t("Excalidraw board") } });
       fileRow.createSpan({ text: pageName(name) });
       const badge = fileRow.createSpan({ cls: "obsync-picker-change" });
       box.onchange = () => this.toggle(path, box.checked);

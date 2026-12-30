@@ -1,7 +1,7 @@
 import LZString from "lz-string";
 import { describe, expect, it } from "vitest";
 import {
-  boardScene, dataUrlBytes, diagramFence, mermaidWithTheme, mermaidSources, mermaidType, parseBoard,
+  boardScene, dataUrlBytes, diagramFence, mermaidWithTheme, mermaidSources, mermaidType, parseBoard, parseWhiteboard, whiteboardScene, whiteboardText,
   publishableElements, replaceMermaid, standaloneSvg, withReaderLineColors, type MermaidMarker, mermaidRenderId } from "../src/publishdiagrams";
 
 const FLOW = "flowchart LR\n  A[Лид] --> B{Ответил?}";
@@ -133,6 +133,59 @@ describe("excalidraw boards", () => {
     expect(new Uint8Array(dataUrlBytes("data:image/png;base64,AAEC")!)).toEqual(new Uint8Array([0, 1, 2]));
     expect(new TextDecoder().decode(dataUrlBytes("data:image/svg+xml,%3Csvg%2F%3E")!)).toBe("<svg/>");
     expect(dataUrlBytes("https://x")).toBeNull();
+  });
+});
+
+describe("whiteboards", () => {
+  const board = {
+    type: "whiteboard", version: 1,
+    order: ["s", "a", "b", "arrow", "gone"],
+    pages: { p1: { at: 0, name: "Main", parent: null } },
+    elements: {
+      t: { type: "table", x: 0, y: 0, cols: { c2: { at: 2 }, c1: { at: 1 } }, rows: { r1: { at: 1, c1: "Plan", c2: "Price" } } },
+      a: { type: "shape", kind: "rounded", x: 0, y: 0, w: 10, h: 10, text: "**Vault**\nnotes", by: "user-1", groups: ["g"] },
+      b: { type: "text", x: 0, y: 0, text: "See [the site](https://example.com)" },
+      s: { type: "container", x: 0, y: 0, w: 10, h: 10, text: "At home" },
+      arrow: { type: "arrow", from: "a", to: "b", label: "sync" },
+      lost: { type: "arrow", from: "a", to: "doc" },
+      free: { type: "arrow", from: "a", to: [5, 5] },
+      doc: { type: "link", href: "https://claude.ai/artifact/secret", x: 0, y: 0 },
+      app: { type: "html", x: 0, y: 0, w: 5, h: 5, title: "Counter", html: "<script>1</script>", state: { n: 1 } },
+      svg: { type: "image", x: 0, y: 0, w: 5, h: 5, src: "data:image/svg+xml,<svg/>", href: "javascript:alert(1)" },
+      png: { type: "image", x: 0, y: 0, w: 5, h: 5, src: "data:image/png;base64,AAEC" },
+      pic: { type: "image", x: 0, y: 0, w: 5, h: 5, src: "[[Pictures/shot.png|300]]", href: "https://example.com" },
+      blob: { type: "image", x: 0, y: 0, w: 5, h: 5, src: "/_blob/abc" },
+      proto: { type: "constructor" },
+    },
+  };
+  const note = "A whiteboard.\n\n```json\n" + JSON.stringify(board, null, 1) + "\n```\n";
+
+  it("takes only what the viewer draws, and finds the pictures", () => {
+    const source = parseWhiteboard(note)!;
+    expect(Object.keys(source.elements).sort()).toEqual(["a", "app", "arrow", "b", "blob", "free", "pic", "png", "s", "svg", "t"]);
+    expect([...source.images]).toEqual([
+      ["png", { dataURL: "data:image/png;base64,AAEC", mimeType: "image/png" }],
+      ["pic", { linkpath: "Pictures/shot.png" }],
+    ]);
+
+    const out = JSON.parse(whiteboardScene(source, new Map([["pic", { digest: "c".repeat(64), mimeType: "image/png" }]])));
+    expect(out.order).toEqual(["s", "a", "b", "arrow"]);
+    expect(out.pages).toEqual({ p1: { at: 0, name: "Main" } });
+    expect(out.elements.a).toEqual({ type: "shape", kind: "rounded", x: 0, y: 0, w: 10, h: 10, text: "**Vault**\nnotes" });
+    expect(out.elements.app).toEqual({ type: "html", x: 0, y: 0, w: 5, h: 5, title: "Counter" });
+    expect(out.elements.svg).toEqual({ type: "image", x: 0, y: 0, w: 5, h: 5, src: "data:image/svg+xml,<svg/>" });
+    expect(out.elements.pic).toEqual({ type: "image", x: 0, y: 0, w: 5, h: 5, href: "https://example.com", asset: "c".repeat(64) });
+    expect(JSON.stringify(out)).not.toMatch(/claude\.ai|_blob|script|user-1/);
+  });
+
+  it("gives the board's words in drawing order, tables by row and column", () => {
+    expect(whiteboardText(parseWhiteboard(note)!)).toBe("At home · Vault notes · See the site · Plan · Price");
+  });
+
+  it("is null without a board in the note", () => {
+    expect(parseWhiteboard("# just a note")).toBeNull();
+    expect(parseWhiteboard("```json\n{oops\n```")).toBeNull();
+    expect(parseWhiteboard('```json\n{"elements":[]}\n```')).toBeNull();
   });
 });
 

@@ -214,6 +214,7 @@ export const de: Record<AnyKey, string> = {
   "couldn't save the selection — {error}": "Die Auswahl konnte nicht gespeichert werden — {error}",
   "{name} (whole vault)": "{name} (ganzer Vault)",
   "Excalidraw board": "Excalidraw-Zeichnung",
+  "Whiteboard": "Whiteboard",
   "Couldn't count the selection: {error}": "Die Auswahl konnte nicht gezählt werden: {error}",
   "{n} changed": "{n} geändert",
   "{n} note|{n} notes": "{n} Notiz|{n} Notizen",

@@ -667,6 +667,29 @@ describe("diagrams", () => {
     expect(fake.storage.has(image.digest)).toBe(true);
   });
 
+  it("publishes a whiteboard as a page and as an embed", async () => {
+    const board = { type: "whiteboard", version: 1, order: ["a", "i"], elements: {
+      a: { type: "shape", kind: "rounded", x: 0, y: 0, w: 10, h: 10, text: "**Vault**" },
+      i: { type: "image", x: 0, y: 0, w: 10, h: 10, src: "[[shot.png]]" },
+    } };
+    const src = new MemorySource()
+      .note("Notes/Plan.md", "The board:\n![[Путь заметки.whiteboard]]\nDone.")
+      .note("Notes/Путь заметки.whiteboard.md", "```json\n" + JSON.stringify(board) + "\n```\n")
+      .bin("Pictures/shot.png", [0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+    const m = await buildManifest(src, sel(["Notes"]));
+
+    const sceneObject = m.objects.find((o) => o.content_type === "application/json")!;
+    const image = m.objects.find((o) => o.content_type === "image/png")!;
+    expect(JSON.parse(new TextDecoder().decode(m.generated.get(sceneObject.digest))).elements.i.asset).toBe(image.digest);
+    expect(m.attachments).toEqual(["Pictures/shot.png"]);
+    expect(m.skipped).toEqual([]);
+    const marker = `{"kind":"whiteboard","scene":"${sceneObject.digest}","title":"Путь заметки"`;
+    expect(m.pages.find((p) => p.path === "Notes/Plan.md")!.content_markdown).toBe(`The board:\n\n\`\`\`obsyncian-diagram\n${marker}}\n\`\`\`\n\nDone.`);
+    expect(m.pages.find((p) => p.path === "Notes/Путь заметки.whiteboard.md")).toMatchObject({
+      slug: "put-zametki", title: "Путь заметки", excerpt: "Vault", content_markdown: `\`\`\`obsyncian-diagram\n${marker},"page":true}\n\`\`\`\n`,
+    });
+  });
+
   it("shrinks big images placed in a board", async () => {
     class Shrinking extends MemorySource {
       async shrinkImage() { return { data: new Uint8Array([9, 9]).buffer, contentType: "image/webp" }; }

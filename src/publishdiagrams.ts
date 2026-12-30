@@ -1,6 +1,7 @@
 import LZString from "lz-string";
 
-// Diagrams in a publication: Mermaid blocks and embedded Excalidraw boards.
+// Diagrams in a publication: Mermaid blocks, and embedded boards (Excalidraw
+// drawings and whiteboards).
 //
 // Mermaid is drawn by the author's own Obsidian while publishing (see
 // PublishSource.renderMermaid), once per reader theme, and goes up as two SVG
@@ -10,6 +11,9 @@ import LZString from "lz-string";
 // drawing file — no Excalidraw plugin needed — and the site shows it in the
 // real Excalidraw viewer, read-only. Images pasted into a board go up as
 // ordinary attachments.
+//
+// A whiteboard (*.whiteboard.md) goes up the same way, and the site shows it
+// in a viewer of its own that keeps the look it was drawn in.
 //
 // Either way the note's markdown gets a marker in place of the block or the
 // embed, which the server's PublishRenderer turns into the diagram card:
@@ -33,7 +37,7 @@ export interface MermaidMarker {
 }
 
 export interface BoardMarker {
-  kind: "excalidraw";
+  kind: "excalidraw" | "whiteboard";
   scene: string | null; // null: the board couldn't be published
   title: string;
   page?: boolean; // the board is the whole page: shown large
@@ -175,15 +179,43 @@ export function mermaidWithTheme(code: string, theme: "light" | "dark"): string 
 
 // --- Excalidraw ---------------------------------------------------------------
 
+export function isWhiteboardPath(path: string): boolean {
+  return /\.whiteboard\.md$/i.test(path);
+}
+
 export function isBoardPath(path: string): boolean {
-  return /\.excalidraw(\.md)?$/i.test(path);
+  return /\.excalidraw(\.md)?$/i.test(path) || isWhiteboardPath(path);
+}
+
+// Images placed in a board: file id → where its bytes are.
+type BoardImages = Map<string, { linkpath: string } | { dataURL: string; mimeType: string }>;
+type ImageDigests = Map<string, { digest: string; mimeType: string }>;
+
+// Either kind of board, as publishing needs it: the images to upload first,
+// then the scene that points at them, and the words for search.
+export interface Board {
+  images: BoardImages;
+  scene(images: ImageDigests): string;
+  text: string;
+}
+
+export function boardKind(path: string): BoardMarker["kind"] {
+  return isWhiteboardPath(path) ? "whiteboard" : "excalidraw";
+}
+
+export function readBoard(text: string, path: string): Board | null {
+  if (isWhiteboardPath(path)) {
+    const board = parseWhiteboard(text);
+    return board && { images: board.images, scene: (images) => whiteboardScene(board, images), text: whiteboardText(board) };
+  }
+  const board = parseBoard(text, path);
+  return board && { images: board.images, scene: (images) => boardScene(board, images), text: boardText(board) };
 }
 
 export interface BoardSource {
   elements: Record<string, unknown>[];
   viewBackgroundColor: string;
-  // Images placed in the board: file id → where its bytes are.
-  images: Map<string, { linkpath: string } | { dataURL: string; mimeType: string }>;
+  images: BoardImages;
 }
 
 // Reads a drawing the way the Excalidraw plugin stores it: a `.excalidraw.md`
@@ -250,10 +282,7 @@ export function publishableElements(elements: Record<string, unknown>[]): Record
 // id → the attachment that holds it (the site loads those as it shows the
 // board). Image elements whose file didn't make it are dropped rather than
 // left as broken frames.
-export function boardScene(
-  board: BoardSource,
-  imageDigests: Map<string, { digest: string; mimeType: string }>
-): string {
+export function boardScene(board: BoardSource, imageDigests: ImageDigests): string {
   const elements = publishableElements(board.elements).filter(
     (e) => e.type !== "image" || (typeof e.fileId === "string" && imageDigests.has(e.fileId))
   );
@@ -273,6 +302,114 @@ export function boardText(board: BoardSource): string {
   return publishableElements(board.elements)
     .filter((e) => e.type === "text" && typeof e.text === "string")
     .map((e) => String(e.text).replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .join(" · ");
+}
+
+// --- Whiteboards --------------------------------------------------------------
+
+// A whiteboard made in Claude, saved in the vault as `Name.whiteboard.md`: a
+// note whose first ```json block holds
+//
+//   { "type": "whiteboard", "version": 1,
+//     "order": ["e1", …],                      back to front
+//     "pages": { "p1": { "at": 0, "name": "…" } },
+//     "elements": { "e1": { "type": "shape", … }, … } }
+//
+// with the elements exactly as the board keeps them. An image's `src` is a
+// data: URL, or a [[link]] to a picture in the vault.
+type Fields = Record<string, unknown>;
+
+export interface WhiteboardSource {
+  order: string[];
+  pages: Record<string, { at: number; name: string }>;
+  elements: Record<string, Fields>;
+  images: BoardImages; // element id → its picture
+}
+
+// What each kind of element may take out of the vault: the fields the viewer
+// draws from. Anything else (who edited what, an embed's code and saved
+// state) stays home, as do kinds that aren't listed, such as links to other
+// documents and stickers.
+const PLACE = ["type", "page", "x", "y"];
+const WHITEBOARD_FIELDS: Record<string, string[]> = {
+  shape: [...PLACE, "w", "h", "kind", "color", "size", "text", "textAlign", "hollow", "stroke"],
+  note: [...PLACE, "w", "h", "kind", "color", "size", "text", "textAlign"],
+  container: [...PLACE, "w", "h", "color", "text"],
+  text: [...PLACE, "wrap", "size", "color", "text", "textAlign", "placeholder"],
+  stroke: [...PLACE, "points", "color", "width"],
+  table: [...PLACE, "cols", "rows", "size", "fills", "aligns", "heat", "textAlign"],
+  image: [...PLACE, "w", "h", "alt", "href", "crop"],
+  arrow: ["type", "page", "from", "to", "fromSide", "toSide", "label", "bends", "dash", "color", "head", "heads"],
+  html: [...PLACE, "w", "h", "title"],
+  artifact: [...PLACE, "w", "h", "title"],
+};
+
+const isRecord = (v: unknown): v is Fields => !!v && typeof v === "object" && !Array.isArray(v);
+
+export function parseWhiteboard(text: string): WhiteboardSource | null {
+  let data: unknown;
+  try {
+    data = JSON.parse(/^```json[ \t]*\r?\n([\s\S]*?)\r?\n```/m.exec(text)?.[1] ?? "null");
+  } catch {
+    return null;
+  }
+  if (!isRecord(data) || !isRecord(data.elements)) return null;
+
+  const board: WhiteboardSource = { order: [], pages: {}, elements: {}, images: new Map() };
+  for (const [id, element] of Object.entries(data.elements)) {
+    if (!isRecord(element) || typeof element.type !== "string" || !Object.prototype.hasOwnProperty.call(WHITEBOARD_FIELDS, element.type)) continue;
+    const out: Fields = {};
+    for (const field of WHITEBOARD_FIELDS[element.type]) if (element[field] !== undefined) out[field] = element[field];
+    if (typeof out.href === "string" && !/^https?:\/\//i.test(out.href)) delete out.href;
+    board.elements[id] = out;
+    if (element.type !== "image" || typeof element.src !== "string") continue;
+
+    const src = element.src.trim();
+    const link = /^!?\[\[([^\]|]+)(?:\|[^\]]*)?\]\]$/.exec(src);
+    if (link) board.images.set(id, { linkpath: link[1].trim() });
+    // A drawing stays inside the scene: the viewer gives it the ink of the
+    // reader's theme. Photos become attachments.
+    else if (/^data:image\/svg\+xml[;,]/i.test(src)) out.src = src;
+    else if (/^data:image\//i.test(src)) board.images.set(id, { dataURL: src, mimeType: /^data:([^;,]+)/.exec(src)![1].toLowerCase() });
+  }
+  // An arrow to something that isn't published has nowhere to point.
+  const kept = new Set(Object.keys(board.elements));
+  for (const [id, e] of Object.entries(board.elements)) {
+    const lost = (end: unknown) => typeof end === "string" && !kept.has(end);
+    if (e.type === "arrow" && (lost(e.from) || lost(e.to))) delete board.elements[id];
+  }
+  if (Array.isArray(data.order)) board.order = data.order.filter((id): id is string => typeof id === "string" && kept.has(id));
+  for (const [id, page] of Object.entries(isRecord(data.pages) ? data.pages : {})) {
+    if (isRecord(page)) board.pages[id] = { at: typeof page.at === "number" ? page.at : 0, name: String(page.name ?? id) };
+  }
+  return board;
+}
+
+// The scene that goes up. A picture that didn't make it keeps its place as an
+// empty frame, since arrows may point at it.
+export function whiteboardScene(board: WhiteboardSource, imageDigests: ImageDigests): string {
+  const elements = Object.fromEntries(Object.entries(board.elements).map(([id, e]) => {
+    const image = imageDigests.get(id);
+    return [id, image ? { ...e, asset: image.digest } : e];
+  }));
+  return JSON.stringify({ type: "whiteboard", version: 1, order: board.order, pages: board.pages, elements });
+}
+
+// The words on a whiteboard, back to front: section titles, blocks, texts
+// and table cells, without their **marks**.
+export function whiteboardText(board: WhiteboardSource): string {
+  const at = (v: unknown) => (isRecord(v) && typeof v.at === "number" ? v.at : 0);
+  const inPlace = (v: unknown) => Object.entries(isRecord(v) ? v : {}).sort((a, b) => at(a[1]) - at(b[1]));
+  const ids = [...new Set([...board.order, ...Object.keys(board.elements)])];
+  return ids
+    .flatMap((id) => {
+      const e = board.elements[id];
+      if (e.type === "table") return inPlace(e.rows).flatMap(([, row]) => inPlace(e.cols).map(([col]) => (row as Fields)[col]));
+      return [e.text];
+    })
+    .filter((words): words is string => typeof words === "string")
+    .map((words) => words.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|~~|`/g, "").replace(/\s+/g, " ").trim())
     .filter(Boolean)
     .join(" · ");
 }
