@@ -18,6 +18,19 @@ export function notesText(entry: ReleaseNote): string {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.67",
+    notes: [
+      "### 💤 Picks up where it left off after sleep",
+      "If your computer fell asleep in the middle of a sync, or a long queue of big files took more than 15 minutes, some files could fail with “HTTP 403” and wait for the next sync. Syncian now renews the expired link and finishes them right away.",
+    ].join("\n"),
+    translations: {
+      ru: [
+        "### 💤 Продолжает с того же места после сна",
+        "Если компьютер уснул посреди синхронизации или большая очередь файлов шла дольше 15 минут, часть файлов могла завершиться ошибкой «HTTP 403» и ждать следующей синхронизации. Теперь Syncian обновляет устаревшую ссылку и сразу доводит дело до конца.",
+      ].join("\n"),
+    },
+  },
+  {
     version: "1.0.66",
     notes: [
       "### 🔗 Site links that open where you are",
