@@ -2004,6 +2004,76 @@ describe("a lost connection", () => {
   });
 });
 
+// Seen in production as "Blob download failed: HTTP 403": a Mac slept for 25
+// minutes between getting its download links and using them.
+describe("a transfer link that expired before it was used", () => {
+  // Refuses the first `times` transfers the way storage refuses an old link.
+  const expire = (server: FakeApi, method: "getBlob" | "putBlob", times: number) => {
+    const code = method === "getBlob" ? "blob_get_failed" : "blob_put_failed";
+    const real = (server[method] as (...args: unknown[]) => Promise<unknown>).bind(server);
+    let left = times;
+    Object.assign(server, {
+      [method]: async (...args: unknown[]) => {
+        if (left-- > 0) throw new ApiError(403, code, "HTTP 403");
+        return real(...args);
+      },
+    });
+  };
+
+  it("download: gets a new link and finishes in the same sync", async () => {
+    const { server, a, b } = setup();
+    a.vault.write("n.md", "x");
+    await a.engine.sync();
+    expire(server, "getBlob", 1);
+    const report = await b.engine.sync();
+    expect([report?.errors, report?.interrupted, report?.pulled]).toEqual([[], 0, 1]);
+    expect(b.vault.read("n.md")).toBe("x");
+  });
+
+  it("download: a new link that is refused too is an error, not a loop", async () => {
+    const { server, a, b } = setup();
+    a.vault.write("n.md", "x");
+    await a.engine.sync();
+    expire(server, "getBlob", Infinity);
+    server.calls = {};
+    expect((await b.engine.sync())?.errors.length).toBe(1);
+    expect(server.calls.presignDownloads).toBe(2);
+  });
+
+  it.each(["edited", "deleted"])("download: a file %s meanwhile is left for the next sync, without an error", async (what) => {
+    const { server, a, b } = setup();
+    a.vault.write("n.md", "x");
+    a.vault.write("other.md", "o");
+    await a.engine.sync();
+    expire(server, "getBlob", 2);
+    const real = server.presignDownloads.bind(server);
+    let calls = 0;
+    server.presignDownloads = async (v, ids) => {
+      if (++calls === 2) {
+        if (what === "edited") a.vault.write("n.md", "newer");
+        else a.vault.delete("n.md");
+        await a.engine.sync();
+      }
+      return real(v, ids);
+    };
+    const report = await b.engine.sync();
+    expect(report?.errors).toEqual([]);
+    server.presignDownloads = real;
+    expect((await b.engine.sync())?.errors).toEqual([]);
+    expect(b.vault.snapshot()).toEqual(a.vault.snapshot());
+  });
+
+  it("upload: gets a new link and commits what was sent to it", async () => {
+    const { server, a, b } = setup();
+    a.vault.write("n.md", "x");
+    expire(server, "putBlob", 1);
+    const report = await a.engine.sync();
+    expect([report?.errors, report?.pushed]).toEqual([[], 1]);
+    expect((await b.engine.sync())?.errors).toEqual([]);
+    expect(b.vault.read("n.md")).toBe("x");
+  });
+});
+
 describe("signed out", () => {
   it("a revoked login ends the cycle as signed out, not as an error to retry", async () => {
     const { server, a } = setup();

@@ -259,6 +259,13 @@ export function isInterruption(e: unknown): boolean {
   return isConnectionLoss(e);
 }
 
+// A transfer link is only good for a quarter of an hour. When the device sleeps
+// between getting one and using it, or a long queue of big files gets to it
+// late, storage answers 403. Nothing is wrong with the file: a new link works.
+export function isExpiredLink(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 403 && (e.code === "blob_get_failed" || e.code === "blob_put_failed");
+}
+
 export function withTimeout<T>(promise: Promise<T>, ms: number, label = ""): Promise<T> {
   return new Promise((resolve, reject) => {
     const timer = window.setTimeout(

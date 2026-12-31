@@ -1,5 +1,5 @@
 import { App, Notice, Platform, TFile, normalizePath } from "obsidian";
-import { ApiClient, ApiError, ChangeRecord, CommitPayload, isInterruption, type VaultInfo } from "./api";
+import { ApiClient, ApiError, ChangeRecord, CommitPayload, isExpiredLink, isInterruption, type VaultInfo } from "./api";
 import { BaseStore } from "./basestore";
 import { ConfigStore } from "./configstore";
 import { Codec } from "./codec";
@@ -932,13 +932,36 @@ export class SyncEngine {
           continue;
         }
         try {
-          const bytes = await this.api.getBlob(url, sizes.get(fileId));
+          let renewed = false;
+          let bytes: ArrayBuffer;
+          try {
+            bytes = await this.api.getBlob(url, sizes.get(fileId));
+          } catch (e) {
+            if (!isExpiredLink(e)) throw e;
+            renewed = true;
+            const { downloads } = await this.api.presignDownloads(this.vaultId(), [fileId]);
+            const link = downloads.find((d) => d.file_id === fileId);
+            if (!link) {
+              // Deleted since this pull began; the next one brings that.
+              this.interruptedIds.add(fileId);
+              report.interrupted++;
+              continue;
+            }
+            bytes = await this.api.getBlob(link.get_url, sizes.get(fileId));
+          }
           // What arrived must be what was uploaded. A proxy, captive portal
           // or filter answering 200 with a page of its own would otherwise be
           // written into the note (encrypted vaults catch it when decrypting,
           // plain ones did not).
           const expected = hashes.get(fileId);
           if (expected && (await sha256Hex(bytes)) !== expected) {
+            if (renewed) {
+              // A new link leads to the file as it is now, which may be a
+              // newer version than this pull knows of: the next one does.
+              this.interruptedIds.add(fileId);
+              report.interrupted++;
+              continue;
+            }
             recordError(report, `download ${fileId}: the file arrived damaged or replaced on the way (checksum differs); trying again later`, undefined, "pull");
             continue;
           }
@@ -1687,7 +1710,15 @@ export class SyncEngine {
 
     await pool(ready, PUSH_CONCURRENCY, async (item) => {
       try {
-        await this.api.putBlob(item.put_url, item.data);
+        try {
+          await this.api.putBlob(item.put_url, item.data);
+        } catch (e) {
+          if (!isExpiredLink(e)) throw e;
+          const [renewed] = await this.presignMany([item.data.byteLength]);
+          if ("err" in renewed) throw renewed.err;
+          item.blob_key = renewed.ok.blob_key;
+          await this.api.putBlob(renewed.ok.put_url, item.data);
+        }
         staged.push({
           job: item.job,
           payload: {
