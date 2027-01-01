@@ -44,6 +44,7 @@
 
 .obsync-buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--size-4-2);
   margin-bottom: var(--size-4-3);
 }
@@ -358,4 +359,54 @@
 /* "Delete from the cloud": the field where the vault's name is typed. */
 .obsync-confirm-name {
   width: 100%;
+}
+
+/* ---- Sync history and held deletions --------------------------------- */
+
+.obsync-history-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--size-4-2);
+  margin-bottom: var(--size-4-3);
+}
+
+.obsync-history-filters input {
+  flex: 1 1 12em;
+}
+
+.obsync-history-list {
+  max-height: 55vh;
+  overflow-y: auto;
+  font-size: var(--font-ui-small);
+}
+
+.obsync-history-time {
+  color: var(--text-muted);
+  margin-top: var(--size-4-3);
+}
+
+.obsync-history-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--size-4-2);
+  padding: var(--size-2-1) 0;
+  overflow-wrap: anywhere;
+}
+
+.obsync-history-kind {
+  flex: 0 0 12em;
+  color: var(--text-muted);
+}
+
+.obsync-history-kind.is-deleted {
+  color: var(--color-red);
+}
+
+.obsync-history-path {
+  flex: 1 1 16em;
+  min-width: 0;
+}
+
+.obsync-held-answers {
+  margin: var(--size-4-3) 0 0;
 }

@@ -6,6 +6,7 @@ import { Codec } from "./codec";
 import { isMergeablePath, merge3Markers, mergeJson, mergeUnion, tryDecodeUtf8 } from "./merge";
 import { classify, pathTraits, type Problem, type ProblemCode, type Stage } from "./diagnose";
 import { t, tn } from "./i18n";
+import type { ChangeKind, SyncChange } from "./journal";
 import { conflictPath, creatableName, dirname, hasForbiddenNameChars, sha256Hex, windowsUnsafeName } from "./util";
 
 export interface IndexEntry {
@@ -125,6 +126,9 @@ export interface SyncReport {
   conflicts: number;
   merged: number; // concurrent edits resolved by a clean 3-way merge
   renamed: number; // local renames/moves sent as such (no re-upload)
+  // The files behind the counters above, by name: for the history on this
+  // device only (see journal.ts), never for a report that leaves it.
+  changes: SyncChange[];
   errors: string[];
   // The same errors with every file path replaced by "<file>": the only form
   // that may leave the device (anonymous error reports). Note names are as
@@ -187,6 +191,18 @@ export interface SyncReport {
   vaultReplaced: VaultInfo | null;
 }
 
+// A synced file missing from this device whose deletion waits for an answer.
+export interface HeldFile {
+  fileId: string;
+  path: string;
+}
+
+// Counts a change and remembers which file it was.
+function note(report: SyncReport, kind: ChangeKind, path: string, from?: string): void {
+  report[kind]++;
+  report.changes.push(from !== undefined && from !== path ? { kind, path, from } : { kind, path });
+}
+
 // How overlapping edits (same lines changed on two devices) are resolved:
 // "merge" keeps a single file with inline conflict markers; "conflictFile"
 // keeps the local file and parks the remote version in a "(conflict …)" copy.
@@ -195,6 +211,8 @@ export type ConflictMode = "merge" | "conflictFile";
 interface SyncCallbacks {
   onStatus(text: string): void;
   saveState(): Promise<void>;
+  // What a cycle changed, also when it was cut short or failed halfway.
+  recordChanges?(changes: SyncChange[]): Promise<void>;
   excludes(): string[]; // folder prefixes to skip, e.g. ["Private", "Attachments/Huge"]
   syncConfig(): boolean; // sync the .obsidian config folder (plugins/themes/settings)?
   hiddenFolders(): string[]; // other hidden top-level folders to sync, e.g. [".beresta"]
@@ -398,7 +416,14 @@ export class SyncEngine {
   private blocked = new Map<string, { size: number; mtime: number; code: string }>();
   // The user's answer to a held mass deletion, consumed by the next cycle.
   private heldDecision: "delete" | "restore" | null = null;
-  private confirmedMassDelete = false;
+  // The files "delete" was said about: those the person was shown, and no
+  // others, even if more have gone missing since.
+  private answeredDeletes = new Set<string>();
+  private confirmedDeletes = new Set<string>(); // the same, in the cycle under way
+  // What the guard in push() is holding, as of the last check. Unlike
+  // report.heldDeletions it survives a cycle that never got that far
+  // (offline), so the question stays on screen until it's answered.
+  held: HeldFile[] = [];
   private hidden: string[] = []; // hidden folders synced in this cycle
   // path -> file_id of entries with an un-pushed local rename (serverPath
   // set), rebuilt each cycle. Lets the pull notice in O(1) that a different
@@ -431,6 +456,9 @@ export class SyncEngine {
   // What the engine itself did to the vault, so the plugin can tell its own
   // writes from the user's when a file event fires. path -> resulting mtime,
   // or null for "we removed it / moved it away".
+  // Folders this device's files were moved out of, or deleted from, because
+  // another device did so: removed after the pull if nothing is left in them.
+  private vacated = new Set<string>();
   private ownChanges = new Map<string, { mtime: number | null; at: number }>();
 
   constructor(
@@ -497,21 +525,24 @@ export class SyncEngine {
     this.ownChanges.set(path, { mtime, at: now });
   }
 
-  // Answers a held mass deletion (report.heldDeletions) for the next cycle:
-  // "delete" lets it through to the server, "restore" re-downloads the
-  // missing files instead.
+  // Answers a held mass deletion (this.held) for the next cycle:
+  // "delete" lets the deletion of those files through to the server, "restore"
+  // re-downloads the missing files instead. Which files is settled here, not
+  // when the cycle starts: one already running may find more.
   resolveHeldDeletions(decision: "delete" | "restore"): void {
     this.heldDecision = decision;
+    this.answeredDeletes = new Set(decision === "delete" ? this.held.map((f) => f.fileId) : []);
   }
 
   async sync(): Promise<SyncReport | null> {
     if (this.running) return null;
     this.running = true;
-    const report: SyncReport = { pulled: 0, pushed: 0, deletedLocal: 0, deletedRemote: 0, conflicts: 0, merged: 0, renamed: 0, errors: [], reportable: [], problems: [], configApplied: 0, deferred: [], unwritablePaths: [], caseClashes: [], quotaBlocked: false, paymentRequired: false, vaultGone: false, heldDeletions: 0, interrupted: 0, offline: false, signedOut: false, vaultFrozen: false, vaultReplaced: null };
+    const report: SyncReport = { pulled: 0, pushed: 0, deletedLocal: 0, deletedRemote: 0, conflicts: 0, merged: 0, renamed: 0, changes: [], errors: [], reportable: [], problems: [], configApplied: 0, deferred: [], unwritablePaths: [], caseClashes: [], quotaBlocked: false, paymentRequired: false, vaultGone: false, heldDeletions: 0, interrupted: 0, offline: false, signedOut: false, vaultFrozen: false, vaultReplaced: null };
     this.interruptedIds.clear();
     const decision = this.heldDecision;
     this.heldDecision = null;
-    this.confirmedMassDelete = decision === "delete";
+    this.confirmedDeletes = this.answeredDeletes;
+    this.answeredDeletes = new Set();
     this.hidden = [...this.cb.hiddenFolders()]; // one answer for the whole cycle
     try {
       this.codec = await this.codecProvider();
@@ -519,6 +550,7 @@ export class SyncEngine {
       if (decision === "restore") await this.queueMissingForRestore();
       this.cb.onStatus(t("pulling…"));
       await this.pull(report);
+      await this.removeVacatedFolders();
       this.cb.onStatus(t("checking for changes…"));
       await this.push(report);
       // Once the account is over quota every further push fails identically,
@@ -597,6 +629,7 @@ export class SyncEngine {
       throw e;
     } finally {
       this.running = false;
+      await this.cb.recordChanges?.(report.changes);
       await this.cb.saveState();
     }
   }
@@ -1281,6 +1314,7 @@ export class SyncEngine {
       entry = this.state.files[change.file_id] ?? entry;
     }
     if (entry && entry.path !== path) {
+      const movedFrom = entry.path;
       const pure = entry.remoteHash === change.ciphertext_hash;
       const file = this.app.vault.getAbstractFileByPath(entry.path);
       const swapped = pure ? this.tradePlaces(change.file_id, entry, path) : null;
@@ -1298,11 +1332,12 @@ export class SyncEngine {
         await this.app.vault.rename(file, path);
         this.noteOwnChange(from, null);
         this.noteOwnWrite(path);
+        this.vacated.add(dirname(from));
       }
       entry = { ...entry, path };
       if (pure) {
         this.updateEntry(change.file_id, { ...entry, version: change.version });
-        report.pulled++;
+        note(report, "pulled", path, movedFrom);
         return;
       }
       // Version left as is: if the content below fails to apply, it's retried.
@@ -1357,7 +1392,7 @@ export class SyncEngine {
       mtime: written.stat.mtime, size: written.stat.size,
     });
     await this.saveBase(change.file_id, path, plaintext);
-    report.pulled++;
+    note(report, "pulled", path);
   }
 
   // The local file and the incoming remote version differ, and the local one
@@ -1421,7 +1456,7 @@ export class SyncEngine {
     if (merged && (!merged.conflict || this.cb.conflictMode() === "merge")) {
       await this.writeLocal(path, merged.bytes);
       await adoptRemoteAsBase();
-      report.merged++;
+      note(report, "merged", path);
       new Notice(
         merged.union && merged.conflict
           ? `Syncian: ${t("combined two versions of {path} that had no shared history — where they differed both were kept, so check for duplicated lines.", { path })}`
@@ -1439,7 +1474,7 @@ export class SyncEngine {
     const copy = normalizePath(creatableName(conflictPath(path)));
     await this.app.vault.createBinary(copy, plaintext);
     await adoptRemoteAsBase();
-    report.conflicts++;
+    note(report, "conflicts", path);
     new Notice(`Syncian: ${t("conflict on {path} — saved a conflict copy.", { path })}`);
     return true;
   }
@@ -1469,7 +1504,7 @@ export class SyncEngine {
         ...entry, path, version: change.version,
         mtime: st?.mtime ?? 0, size: st?.size ?? -1,
       });
-      report.pulled++;
+      note(report, "pulled", path, entry.path);
       return;
     }
 
@@ -1506,7 +1541,7 @@ export class SyncEngine {
           mtime: 0, size: -1, // …force the push scan to re-hash and upload the merge
         });
         await this.saveConfigBase(change.file_id, path, plaintext);
-        report.merged++;
+        note(report, "merged", path);
         if (this.configStore.owns(path)) report.configApplied++;
         return;
       }
@@ -1520,7 +1555,7 @@ export class SyncEngine {
           mtime: 0, size: -1, // …but force the push scan to re-hash and upload local
         });
         await this.saveConfigBase(change.file_id, path, plaintext);
-        report.conflicts++;
+        note(report, "conflicts", path);
         new Notice(`Syncian: ${t("conflict on {path} — saved a conflict copy.", { path })}`);
         return;
       }
@@ -1535,7 +1570,7 @@ export class SyncEngine {
       mtime: st?.mtime ?? 0, size: st?.size ?? -1,
     });
     await this.saveConfigBase(change.file_id, path, plaintext);
-    report.pulled++;
+    note(report, "pulled", path);
     if (this.configStore.owns(path)) report.configApplied++;
   }
 
@@ -1617,7 +1652,7 @@ export class SyncEngine {
       if (localBytes) {
         if ((await sha256Hex(localBytes)) === entry.localHash) {
           await this.configStore.remove(entry.path);
-          report.deletedLocal++;
+          note(report, "deletedLocal", entry.path);
         }
         // Modified locally since last sync: keep it. Dropping the index entry
         // makes the next push treat it as new (delete loses to edit).
@@ -1634,7 +1669,8 @@ export class SyncEngine {
         // trashFile (not Vault.trash) respects the user's deletion preference.
         await this.app.fileManager.trashFile(file);
         this.noteOwnChange(entry.path, null);
-        report.deletedLocal++;
+        this.vacated.add(dirname(entry.path));
+        note(report, "deletedLocal", entry.path);
       }
       // Locally modified since last sync: keep the file. Dropping the index
       // entry makes the push scan treat it as brand new (delete loses to edit).
@@ -1738,10 +1774,14 @@ export class SyncEngine {
       if (await this.app.vault.adapter.exists(path).catch(() => false)) { onDisk++; continue; }
       gone.push(item);
     }
-    const missing = gone;
-    if (!this.confirmedMassDelete && missing.length >= MASS_DELETE_MIN && missing.length * 3 > vaultEntries.length) {
+    const confirmed = gone.filter(([id]) => this.confirmedDeletes.has(id));
+    const missing = gone.filter(([id]) => !this.confirmedDeletes.has(id));
+    await this.commitDeletes(confirmed, report);
+    this.held = [];
+    if (missing.length >= MASS_DELETE_MIN && missing.length * 3 > vaultEntries.length - confirmed.length) {
+      this.held = missing.map(([fileId, entry]) => ({ fileId, path: entry.path }));
       report.heldDeletions = missing.length;
-      report.heldDiagnostic = `held ${missing.length} deletions: ${vaultEntries.length} indexed, ${localFiles.length} files visible to Obsidian, ` +
+      report.heldDiagnostic = `held ${missing.length} deletions: ${vaultEntries.length - confirmed.length} indexed, ${localFiles.length} files visible to Obsidian, ` +
         `${otherForm} matched in another Unicode form, ${onDisk} on disk but not indexed, ${missing.length} not on disk; ` +
         `missing by top folder: ${topFolders(missing.map(([, e]) => e.path))}`;
       return;
@@ -1893,7 +1933,7 @@ export class SyncEngine {
       if (job.rename) {
         const { serverPath: _pushed, ...rest } = job.entry!;
         this.updateEntry(job.fileId, { ...rest, version: result.ok.version, mtime: job.mtime, size: job.size });
-        run.report.renamed++;
+        note(run.report, "renamed", job.path, job.entry!.serverPath);
         continue;
       }
       this.updateEntry(job.fileId, {
@@ -1904,7 +1944,7 @@ export class SyncEngine {
       });
       if (job.config) await this.saveConfigBase(job.fileId, job.path, job.bytes);
       else await this.saveBase(job.fileId, job.path, job.bytes);
-      run.report.pushed++;
+      note(run.report, "pushed", job.path);
     }
     return redo;
   }
@@ -2015,7 +2055,7 @@ export class SyncEngine {
         }
         delete this.state.files[fileId];
         await this.base.remove(fileId);
-        report.deletedRemote++;
+        note(report, "deletedRemote", entry.path);
       }
     }
   }
@@ -2136,6 +2176,33 @@ export class SyncEngine {
   private noteOwnWrite(path: string): void {
     const file = this.app.vault.getAbstractFileByPath(path);
     if (file instanceof TFile) this.noteOwnChange(path, file.stat.mtime);
+  }
+
+  // Only files are synced, so a folder moved or deleted on another device
+  // arrives as its files leaving, one by one, and would stay here as an empty
+  // shell. Takes away the ones this sync emptied, and the parents that leaves
+  // empty; a folder that was empty already is never touched. Asks the disk
+  // what is inside, as Obsidian doesn't see hidden files. To the trash, like
+  // synced deletions (adapter.rmdir refuses every folder on a computer unless
+  // told to take its contents along).
+  private async removeVacatedFolders(): Promise<void> {
+    const folders = [...this.vacated];
+    this.vacated.clear();
+    for (let dir of folders) {
+      for (; dir; dir = dirname(dir)) {
+        const folder = this.app.vault.getAbstractFileByPath(dir);
+        if (!(folder instanceof TFolder)) continue; // went with an earlier one
+        try {
+          const inside = await this.app.vault.adapter.list(dir);
+          if (inside.files.length || inside.folders.length) break;
+          this.noteOwnChange(dir, null);
+          await this.app.fileManager.trashFile(folder);
+        } catch (e) {
+          console.warn("[obsync] couldn't remove an emptied folder:", e);
+          break;
+        }
+      }
+    }
   }
 
   private async ensureFolder(path: string): Promise<void> {

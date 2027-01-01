@@ -469,6 +469,12 @@ export class ApiClient {
     return this.req("POST", "/v1/errors", payload);
   }
 
+  // How many deletions this device is holding back (0: none any more), so the
+  // server can tell the person if they aren't looking at this device.
+  reportHeldDeletions(count: number): Promise<void> {
+    return this.req("PUT", "/v1/held_deletions", { count });
+  }
+
   // Blob transfers go straight to R2, not through the API server. requestUrl,
   // as Obsidian's review asks, can't be cancelled: a timed-out transfer is
   // abandoned rather than aborted. Each upload gets a fresh presigned key, so

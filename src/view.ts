@@ -2,6 +2,7 @@ import { ItemView, Notice, Platform, WorkspaceLeaf } from "obsidian";
 import { problemHint, problemReport, problemTitle, type Problem, type ProblemCode } from "./diagnose";
 import { t, tn, uiLocale } from "./i18n";
 import type ObsyncPlugin from "./main";
+import { HeldDeletionsModal, SyncHistoryModal, addAnswers, heldTitle } from "./historyview";
 import { formatBytes } from "./util";
 import { SECOND_SYNC_TEXT, SECOND_SYNC_TITLE } from "./settings";
 
@@ -111,6 +112,8 @@ export class ObsyncStatusView extends ItemView {
       });
     }
 
+    this.renderHeld(el);
+
     const stats = el.createDiv({ cls: "obsync-stats" });
     addRow(stats, t("Vault"), s.vaultName || "—");
     addRow(stats, t("Last sync"), ss.lastSyncAt ? relativeTime(ss.lastSyncAt) : t("never"));
@@ -131,8 +134,27 @@ export class ObsyncStatusView extends ItemView {
     });
     pauseBtn.onclick = () => this.plugin.togglePause();
 
+    const historyBtn = buttons.createEl("button", { text: t("History") });
+    historyBtn.onclick = () => new SyncHistoryModal(this.plugin).open();
+
     this.renderProblems(el);
     this.renderLastReport(el);
+  }
+
+  // Deletions waiting for an answer: above everything else, as the only
+  // thing here that needs a decision.
+  private renderHeld(el: HTMLElement): void {
+    const held = this.plugin.engine.held;
+    if (!held.length) return;
+    const box = el.createDiv({ cls: "obsync-errors" });
+    box.createDiv({ cls: "obsync-errors-title", text: heldTitle(held.length) });
+    box.createDiv({
+      cls: "obsync-error-line",
+      text: t("Nothing was deleted on the server. Delete them everywhere only if you removed them on purpose."),
+    });
+    const actions = box.createDiv({ cls: "obsync-buttons" });
+    actions.createEl("button", { text: t("Show files") }).onclick = () => new HeldDeletionsModal(this.plugin).open();
+    addAnswers(actions, this.plugin);
   }
 
   // What this device can't sync right now and why. Stays until it's fixed,
@@ -198,21 +220,6 @@ export class ObsyncStatusView extends ItemView {
     if (report.conflicts) parts.push(`⚠ ${tn("{n} conflict|{n} conflicts", report.conflicts)}`);
     if (!parts.length && !report.errors.length && !report.heldDeletions && !report.caseClashes.length) parts.push(t("everything already in sync"));
     for (const part of parts) section.createDiv({ cls: "obsync-report-line", text: part });
-
-    if (report.heldDeletions) {
-      const box = section.createDiv({ cls: "obsync-errors" });
-      box.createDiv({
-        cls: "obsync-errors-title",
-        text: tn("{n} synced file is missing from this device|{n} synced files are missing from this device", report.heldDeletions),
-      });
-      box.createDiv({
-        cls: "obsync-error-line",
-        text: t("Nothing was deleted on the server. Delete them everywhere only if you removed them on purpose."),
-      });
-      const actions = box.createDiv({ cls: "obsync-buttons" });
-      actions.createEl("button", { text: t("Restore them") }).onclick = () => this.plugin.resolveHeldDeletions("restore");
-      actions.createEl("button", { text: t("Delete everywhere"), cls: "mod-warning" }).onclick = () => this.plugin.resolveHeldDeletions("delete");
-    }
 
     if (report.caseClashes.length) {
       const box = section.createDiv({ cls: "obsync-errors" });

@@ -18,6 +18,51 @@ export function notesText(entry: ReleaseNote): string {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.71",
+    notes: [
+      "### 📜 Sync history",
+      "The **History** button in the Syncian panel lists which files were downloaded, uploaded, renamed or deleted, and when. You can search it by file name. The list stays on this device.",
+      "",
+      "### ⏸ Deletions on hold are easy to spot",
+      "When many files go missing at once, Syncian asks before deleting them everywhere. The question now stays on screen, shows the files, and has the buttons right there. If it goes unanswered for a while, you get a message in Telegram or by email.",
+      "",
+      "### 📁 No more empty folders after a move",
+      "Move a folder on one device, and its old empty copy no longer stays behind on the others.",
+    ].join("\n"),
+    translations: {
+      ru: [
+        "### 📜 История синхронизации",
+        "Кнопка **История** на панели Syncian показывает, какие файлы и когда были скачаны, загружены, переименованы или удалены. Есть поиск по имени файла. Список хранится только на этом устройстве.",
+        "",
+        "### ⏸ Отложенные удаления теперь заметны",
+        "Когда пропадает сразу много файлов, Syncian спрашивает, прежде чем удалить их везде. Теперь вопрос остаётся на экране, показывает список файлов, и кнопки сразу под рукой. Если долго не отвечать, придёт сообщение в Telegram или на почту.",
+        "",
+        "### 📁 Никаких пустых папок после переноса",
+        "Если перенести папку на одном устройстве, на других больше не остаётся её старая пустая копия.",
+      ].join("\n"),
+      de: [
+        "### 📜 Synchronisierungsverlauf",
+        "Die Schaltfläche **Verlauf** in der Syncian-Leiste zeigt, welche Dateien wann heruntergeladen, hochgeladen, umbenannt oder gelöscht wurden. Du kannst nach Dateinamen suchen. Die Liste bleibt auf diesem Gerät.",
+        "",
+        "### ⏸ Zurückgehaltene Löschungen fallen jetzt auf",
+        "Fehlen plötzlich viele Dateien, fragt Syncian nach, bevor es sie überall löscht. Die Frage bleibt jetzt auf dem Bildschirm, zeigt die Dateien und hat die Schaltflächen gleich dabei. Bleibt sie länger unbeantwortet, bekommst du eine Nachricht per Telegram oder E-Mail.",
+        "",
+        "### 📁 Keine leeren Ordner mehr nach dem Verschieben",
+        "Verschiebst du einen Ordner auf einem Gerät, bleibt auf den anderen keine leere alte Kopie mehr zurück.",
+      ].join("\n"),
+      fr: [
+        "### 📜 Historique de synchronisation",
+        "Le bouton **Historique** du panneau Syncian montre quels fichiers ont été téléchargés, envoyés, renommés ou supprimés, et quand. Vous pouvez chercher par nom de fichier. La liste reste sur cet appareil.",
+        "",
+        "### ⏸ Les suppressions en attente se voient enfin",
+        "Quand beaucoup de fichiers disparaissent d'un coup, Syncian demande avant de les supprimer partout. La question reste maintenant à l'écran, montre les fichiers et propose les boutons sur place. Sans réponse au bout d'un moment, vous recevez un message sur Telegram ou par e-mail.",
+        "",
+        "### 📁 Plus de dossiers vides après un déplacement",
+        "Si vous déplacez un dossier sur un appareil, son ancienne copie vide ne reste plus sur les autres.",
+      ].join("\n"),
+    },
+  },
+  {
     version: "1.0.70",
     notes: [
       "### 👯 Identical files no longer stuck after a rename",

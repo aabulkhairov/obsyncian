@@ -12,6 +12,8 @@ import { errorText, t, tn } from "./i18n";
 import { ChangeSignal, LocalChanges } from "./signal";
 import { hostOf, noteConnectivity } from "./connectivity";
 import { SyncEngine, SyncReport, SyncState, adoptVaultState, emptySyncState } from "./sync";
+import { HeldDeletionsModal, SyncHistoryModal, heldNotice } from "./historyview";
+import { SyncJournal } from "./journal";
 import { VaultEncryption } from "./encrypt";
 import { ObsyncStatusView, VIEW_TYPE_OBSYNC } from "./view";
 import { PUBLISH_ICON, PublishPanelView, VIEW_TYPE_PUBLISH } from "./publishpanel";
@@ -63,6 +65,8 @@ export default class ObsyncPlugin extends Plugin {
   // Held-deletion count the user was last told about, so the 5-minute timer
   // doesn't repeat the same notice every cycle while they decide.
   private heldDeletionsNotified = 0;
+  private heldNotice: Notice | null = null;
+  journal!: SyncJournal;
   private frozenNotified = false;
   private signal!: ChangeSignal;
   // Highest revision the server has announced that we haven't acted on.
@@ -104,6 +108,8 @@ export default class ObsyncPlugin extends Plugin {
       `${configDir}/workspace.json`,
       `${configDir}/workspace-mobile.json`,
     ];
+    this.journal = new SyncJournal(this.app.vault.adapter, `${pluginDir}/history.json`);
+    await this.journal.load();
     this.configStore = new AdapterConfigStore(this.app.vault.adapter, configDir, configExcludes);
     this.engine = new SyncEngine(
       this.app,
@@ -116,6 +122,7 @@ export default class ObsyncPlugin extends Plugin {
       {
         onStatus: (text) => this.setStatus(text),
         saveState: () => this.savePersisted(),
+        recordChanges: (changes) => this.journal.record(Date.now(), changes),
         excludes: () => syncExcludes(this.settings),
         syncConfig: () => this.settings.syncPlugins,
         hiddenFolders: () => this.settings.hiddenFolders,
@@ -166,6 +173,8 @@ export default class ObsyncPlugin extends Plugin {
       syncAfter: () => void this.syncNow(true),
     });
 
+    this.register(() => this.hideHeldNotice());
+
     this.statusBarEl = this.addStatusBarItem();
     this.setStatus(this.settings.paused ? t("paused") : t("idle"));
 
@@ -191,6 +200,8 @@ export default class ObsyncPlugin extends Plugin {
     });
 
     this.addCommand({ id: "sync-now", name: t("Sync now"), callback: () => this.syncNow() });
+    this.addCommand({ id: "sync-history", name: t("Open sync history"), callback: () => new SyncHistoryModal(this).open() });
+    this.addCommand({ id: "held-deletions", name: t("Show held deletions"), callback: () => new HeldDeletionsModal(this).open() });
     this.addCommand({ id: "confirm-deletions", name: t("Confirm held deletions"), callback: () => this.resolveHeldDeletions("delete") });
     this.addCommand({ id: "restore-missing", name: t("Restore missing files from the server"), callback: () => this.resolveHeldDeletions("restore") });
     this.addCommand({ id: "toggle-pause", name: t("Pause/resume sync"), callback: () => this.togglePause() });
@@ -229,8 +240,7 @@ export default class ObsyncPlugin extends Plugin {
         scheduleSync();
       }));
       this.registerEvent(this.app.vault.on("delete", (file) => {
-        if (file instanceof TFile) changes.note(file.path, null);
-        else changes.noteUnknown();
+        changes.note(file.path, null); // a folder too: sync removes emptied ones itself
         scheduleSync();
       }));
       this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
@@ -420,16 +430,14 @@ export default class ObsyncPlugin extends Plugin {
       } else if (report) {
         this.frozenNotified = false;
       }
-      const held = report?.heldDeletions ?? 0;
-      if (held && (!quiet || held !== this.heldDeletionsNotified)) {
-        new Notice(
-          `Syncian: ${tn("{n} synced file is missing from this device.|{n} synced files are missing from this device.", held)} ` +
-          t("Nothing was deleted on the server. If you deleted them on purpose, run “Confirm held deletions”; to get them back, run “Restore missing files from the server” (command palette or the Syncian sidebar)."),
-          15_000
-        );
+      const held = this.engine.held.length;
+      if (!held || !quiet || held !== this.heldDeletionsNotified) {
+        this.hideHeldNotice();
+        if (held) this.heldNotice = heldNotice(this);
       }
+      this.reportHeld(held);
       if (held && held !== this.heldDeletionsNotified && report?.heldDiagnostic) this.reportError("sync", report.heldDiagnostic);
-      if (report) this.heldDeletionsNotified = held;
+      this.heldDeletionsNotified = held;
       if (report?.quotaBlocked) {
         if (!this.settings.quotaBlocked) {
           this.settings.quotaBlocked = true;
@@ -458,7 +466,7 @@ export default class ObsyncPlugin extends Plugin {
       }
       this.pendingSyncErrorStreak++;
       console.error("[obsync] sync failed:", e);
-      this.lastReport = { pulled: 0, pushed: 0, deletedLocal: 0, deletedRemote: 0, conflicts: 0, merged: 0, renamed: 0, errors: [String(e)], reportable: [String(e)], problems: [], configApplied: 0, deferred: [], unwritablePaths: [], caseClashes: [], quotaBlocked: false, paymentRequired: false, vaultGone: false, heldDeletions: 0, interrupted: 0, offline: false, signedOut: false, vaultFrozen: false, vaultReplaced: null };
+      this.lastReport = { pulled: 0, pushed: 0, deletedLocal: 0, deletedRemote: 0, conflicts: 0, merged: 0, renamed: 0, changes: [], errors: [String(e)], reportable: [String(e)], problems: [], configApplied: 0, deferred: [], unwritablePaths: [], caseClashes: [], quotaBlocked: false, paymentRequired: false, vaultGone: false, heldDeletions: 0, interrupted: 0, offline: false, signedOut: false, vaultFrozen: false, vaultReplaced: null };
       this.lastReportAt = Date.now();
       // The first frames say where an unexpected failure (a TypeError, not
       // a refusal from the server) came from; file names never appear in them.
@@ -516,6 +524,23 @@ export default class ObsyncPlugin extends Plugin {
   resolveHeldDeletions(decision: "delete" | "restore") {
     this.engine.resolveHeldDeletions(decision);
     void this.syncNow();
+  }
+
+  hideHeldNotice(): void {
+    this.heldNotice?.hide();
+    this.heldNotice = null;
+  }
+
+  // Tells the server when the number of held deletions changes. Remembered
+  // across restarts and only once it got through, so that an answer given
+  // while offline still calls off the message in Telegram.
+  private reportHeld(count: number): void {
+    const key = "syncian-held-reported";
+    if (!this.connected || Number(this.app.loadLocalStorage(key) ?? 0) === count) return;
+    this.api.reportHeldDeletions(count).then(
+      () => this.app.saveLocalStorage(key, String(count)),
+      () => undefined // offline, or a server from before this existed
+    );
   }
 
   async resumeIfPaid(): Promise<void> {

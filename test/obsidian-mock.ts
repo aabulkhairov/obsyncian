@@ -90,7 +90,7 @@ export class FakeApp {
   vault: FakeVault;
   fileManager: {
     renameFile: (file: TFile, newPath: string) => Promise<void>;
-    trashFile: (file: TFile) => Promise<void>;
+    trashFile: (file: TFile | TFolder) => Promise<void>;
   };
 
   constructor() {
@@ -99,7 +99,7 @@ export class FakeApp {
       // Real Obsidian opens a dialog here, or rewrites links in other notes: the
       // sync must never ask it to.
       renameFile: async (file: TFile) => { throw new Error(`fileManager.renameFile(${file.path}): the sync must use vault.rename`); },
-      trashFile: async (file: TFile) => this.vault.trash(file, true),
+      trashFile: async (file: TFile | TFolder) => this.vault.trash(file, true),
     };
   }
 }
@@ -119,7 +119,16 @@ export class FakeVault {
   // a file whose name differs from an indexed one only in letter case is
   // still refused with "File already exists.".
   createFoldsCase = false;
-  adapter = { exists: async (path: string) => this.onDisk(path) };
+  adapter = {
+    exists: async (path: string) => this.onDisk(path),
+    list: async (path: string) => {
+      const inside = (p: string) => p.startsWith(path + "/");
+      return {
+        files: [...this.files.keys(), ...this.unindexed].filter(inside),
+        folders: this.getAllLoadedFiles().filter((f) => f instanceof TFolder && inside(f.path)).map((f) => f.path),
+      };
+    },
+  };
   private handles = new Map<string, TFile>();
 
   getAbstractFileByPath(path: string): TFile | TFolder | null {
@@ -195,7 +204,12 @@ export class FakeVault {
     this._rename(file.path, newPath);
   }
 
-  async trash(file: TFile, _system: boolean): Promise<void> {
+  async trash(file: TFile | TFolder, _system: boolean): Promise<void> {
+    if (file instanceof TFolder) { // with everything in it, like the real one
+      const inside = (p: string) => p === file.path || p.startsWith(file.path + "/");
+      for (const set of [this.files, this.folders, this.unindexed]) for (const p of [...set.keys()]) if (inside(p)) set.delete(p);
+      return;
+    }
     this.files.delete(file.path);
     this.handles.delete(file.path);
   }
