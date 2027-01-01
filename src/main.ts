@@ -118,6 +118,7 @@ export default class ObsyncPlugin extends Plugin {
         saveState: () => this.savePersisted(),
         excludes: () => syncExcludes(this.settings),
         syncConfig: () => this.settings.syncPlugins,
+        hiddenFolders: () => this.settings.hiddenFolders,
         conflictMode: () => this.settings.conflictResolution,
       }
     );

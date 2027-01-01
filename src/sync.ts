@@ -1,7 +1,7 @@
 import { App, Notice, Platform, TFile, normalizePath } from "obsidian";
 import { ApiClient, ApiError, ChangeRecord, CommitPayload, isExpiredLink, isInterruption, type VaultInfo } from "./api";
 import { BaseStore } from "./basestore";
-import { ConfigStore } from "./configstore";
+import { ConfigFile, ConfigStore, neverSyncedHidden } from "./configstore";
 import { Codec } from "./codec";
 import { isMergeablePath, merge3Markers, mergeJson, mergeUnion, tryDecodeUtf8 } from "./merge";
 import { classify, pathTraits, type Problem, type ProblemCode, type Stage } from "./diagnose";
@@ -58,6 +58,9 @@ export interface SyncState {
   // before this one mishandle a rename that arrives together with an edit, so
   // while any of them still syncs the vault a rename stays delete + create.
   renamesOk?: boolean;
+  // Hidden folders whose files the pulls so far included. One that is picked
+  // later needs the feed read again from the start.
+  hiddenPulled?: string[];
 }
 
 export interface PendingChange {
@@ -87,6 +90,7 @@ export function adoptVaultState(state: SyncState, vaultId: string): boolean {
   state.pending = undefined;
   state.unwritable = undefined;
   state.renamesOk = undefined;
+  state.hiddenPulled = undefined;
   state.vaultId = vaultId || undefined;
   return false;
 }
@@ -193,6 +197,7 @@ interface SyncCallbacks {
   saveState(): Promise<void>;
   excludes(): string[]; // folder prefixes to skip, e.g. ["Private", "Attachments/Huge"]
   syncConfig(): boolean; // sync the .obsidian config folder (plugins/themes/settings)?
+  hiddenFolders(): string[]; // other hidden top-level folders to sync, e.g. [".beresta"]
   conflictMode(): ConflictMode; // how to resolve overlapping concurrent edits
 }
 
@@ -394,6 +399,7 @@ export class SyncEngine {
   // The user's answer to a held mass deletion, consumed by the next cycle.
   private heldDecision: "delete" | "restore" | null = null;
   private confirmedMassDelete = false;
+  private hidden: string[] = []; // hidden folders synced in this cycle
   // path -> file_id of entries with an un-pushed local rename (serverPath
   // set), rebuilt each cycle. Lets the pull notice in O(1) that a different
   // file has just landed on a path such an entry is holding.
@@ -506,6 +512,7 @@ export class SyncEngine {
     const decision = this.heldDecision;
     this.heldDecision = null;
     this.confirmedMassDelete = decision === "delete";
+    this.hidden = [...this.cb.hiddenFolders()]; // one answer for the whole cycle
     try {
       this.codec = await this.codecProvider();
       await this.detectLocalRenames();
@@ -518,6 +525,7 @@ export class SyncEngine {
       // so don't even attempt the config pass — the vault push already flagged
       // it and that's enough to pause the plugin.
       if (this.cb.syncConfig() && !report.quotaBlocked && !report.vaultFrozen) await this.pushConfig(report);
+      if (!report.quotaBlocked && !report.vaultFrozen) await this.pushHidden(report);
       this.state.lastSyncAt = Date.now();
       await this.cb.saveState();
       const at = new Date().toTimeString().slice(0, 5);
@@ -596,6 +604,11 @@ export class SyncEngine {
   // ---- pull ----------------------------------------------------------------
 
   private async pull(report: SyncReport): Promise<void> {
+    // A hidden folder picked since the last pull: its changes so far were
+    // skipped while the cursor moved past them, so read the feed again from
+    // the start. What this device already has is skipped as known.
+    const pulledBefore = this.state.hiddenPulled ?? [];
+    if (this.hidden.some((f) => !pulledBefore.includes(f))) this.state.cursor = 0;
     const startCursor = this.state.cursor;
     // Parked changes due for a retry, snapshotted before the pull: anything
     // this pull parks (or re-parks with a newer change) is a different record
@@ -608,6 +621,7 @@ export class SyncEngine {
     let skipDeletedThrough: number | undefined;
     let processed = 0;
     await this.pullPages(report, startCursor, fresh, skipDeletedThrough, processed);
+    if (this.hidden.length || this.state.hiddenPulled) this.state.hiddenPulled = [...this.hidden];
 
     // A file whose push was rejected as stale, still at that same version
     // after this pull, will be rejected forever: the newer version is behind
@@ -733,7 +747,7 @@ export class SyncEngine {
     const gone = new Map<number, [string, IndexEntry][]>(); // by size: only hash what could match
     for (const [id, entry] of Object.entries(this.state.files)) {
       indexed.add(entry.path);
-      if (entry.size < 0 || this.configStore.owns(entry.path) || isExcluded(entry.path, excludes)) continue;
+      if (entry.size < 0 || this.viaAdapter(entry.path) || isExcluded(entry.path, excludes)) continue;
       if (this.app.vault.getAbstractFileByPath(entry.path) instanceof TFile) continue;
       const list = gone.get(entry.size);
       if (list) list.push([id, entry]);
@@ -846,7 +860,7 @@ export class SyncEngine {
     const excludes = this.cb.excludes();
     const out: [string, IndexEntry][] = [];
     for (const [id, entry] of Object.entries(this.state.files)) {
-      if (this.configStore.owns(entry.path) || isExcluded(entry.path, excludes)) continue;
+      if (this.viaAdapter(entry.path) || isExcluded(entry.path, excludes)) continue;
       if (!(this.app.vault.getAbstractFileByPath(entry.path) instanceof TFile)) out.push([id, entry]);
     }
     return out;
@@ -899,7 +913,7 @@ export class SyncEngine {
       // download. Applying it then fails and parks it with the usual backoff.
       let path: string;
       try { path = await this.codec.decodePath(c.encrypted_path); } catch { continue; }
-      if (this.configStore.foreignConfig(normalizePath(path))) continue;
+      if (this.skipsHidden(normalizePath(path))) continue;
       // Config files when the toggle is off: never applied, so don't spend
       // bandwidth fetching their blobs (the change is skipped and the cursor
       // advances regardless).
@@ -1000,10 +1014,10 @@ export class SyncEngine {
     // Remote paths come from another device — normalize before touching disk.
     let path = normalizePath(await this.codec.decodePath(change.encrypted_path));
 
-    // Another device's settings folder (".obsidian_mob" on a phone that
-    // overrides the config folder). Nothing for this device to do, and the
-    // vault API can't write there: skip it without an error.
-    if (this.configStore.foreignConfig(path)) return;
+    // A hidden folder not picked on this device, or another device's settings
+    // folder (".obsidian_mob" on a phone that overrides the config folder).
+    // Nothing for this device to do: skip it without an error.
+    if (this.skipsHidden(path)) return;
 
     // Our own upload, committed by the server although we never heard back:
     // record it as synced. Whatever was typed since is an ordinary local
@@ -1042,7 +1056,7 @@ export class SyncEngine {
       }
     }
     // Already here under another spelling: apply to that file.
-    const spellable = path === serverPath && !this.configStore.owns(path) && !isExcluded(path, this.cb.excludes());
+    const spellable = path === serverPath && !this.viaAdapter(path) && !isExcluded(path, this.cb.excludes());
     if (spellable) path = this.pickSpelling(change.file_id, entry, path, await this.localSpelling(path), report);
     try {
       await this.applyRemoteContent(change, entry, path, report, blobs);
@@ -1157,6 +1171,12 @@ export class SyncEngine {
       return;
     }
     this.clearUnwritable(change.file_id);
+
+    // A picked hidden folder: written the same way as the config folder.
+    if (this.configStore.foreignConfig(path)) {
+      await this.applyRemoteConfigChange(change, entry, path, report, blobs);
+      return;
+    }
 
     // Renamed on the other device, with or without a content change. Move
     // our copy first, so whatever comes next — nothing, a plain update, a
@@ -1387,10 +1407,10 @@ export class SyncEngine {
         });
         await this.saveConfigBase(change.file_id, path, plaintext);
         report.merged++;
-        report.configApplied++;
+        if (this.configStore.owns(path)) report.configApplied++;
         return;
       }
-      if (locallyModified && !isBundledCodePath(path)) {
+      if (locallyModified && !(this.configStore.owns(path) && isBundledCodePath(path))) {
         const copy = normalizePath(conflictPath(path));
         await this.configStore.write(copy, plaintext);
         this.updateEntry(change.file_id, {
@@ -1416,7 +1436,7 @@ export class SyncEngine {
     });
     await this.saveConfigBase(change.file_id, path, plaintext);
     report.pulled++;
-    report.configApplied++;
+    if (this.configStore.owns(path)) report.configApplied++;
   }
 
   // Shadow base for settings JSON only — the one kind of config file that
@@ -1488,9 +1508,10 @@ export class SyncEngine {
   private async applyRemoteDelete(change: ChangeRecord, entry: IndexEntry | undefined, report: SyncReport): Promise<void> {
     if (!entry) return;
 
-    // Config files: delete via the adapter, and only when the toggle is on.
-    if (this.configStore.owns(entry.path)) {
-      if (!this.cb.syncConfig()) return; // toggle off: don't touch it, keep the index entry
+    // Config files and picked hidden folders: delete via the adapter, and only
+    // while they are synced here. Otherwise keep the file and the index entry.
+    if (this.viaAdapter(entry.path)) {
+      if (this.configStore.owns(entry.path) ? !this.cb.syncConfig() : this.skipsHidden(entry.path)) return;
       let localBytes: ArrayBuffer | null = null;
       try { localBytes = await this.configStore.read(entry.path); } catch { localBytes = null; }
       if (localBytes) {
@@ -1545,7 +1566,7 @@ export class SyncEngine {
     // Drop stale entries for files that no longer exist — otherwise a
     // renamed/deleted file's block never clears.
     for (const path of this.blocked.keys()) {
-      if (!seen.has(path)) this.blocked.delete(path);
+      if (!seen.has(path) && !this.viaAdapter(path)) this.blocked.delete(path);
     }
 
     // A file the server has and we haven't managed to apply yet: uploading
@@ -1600,7 +1621,7 @@ export class SyncEngine {
     //
     // Walks the index, not byPath: when two ids share a deleted path, both go.
     const vaultEntries = Object.entries(this.state.files)
-      .filter(([, entry]) => !this.configStore.owns(entry.path) && !isExcluded(entry.path, excludes));
+      .filter(([, entry]) => !this.viaAdapter(entry.path) && !isExcluded(entry.path, excludes));
     //
     // getFiles() is only what Obsidian has indexed. A file can be absent from
     // it and still be right there: its name in the other Unicode form (macOS
@@ -1916,14 +1937,48 @@ export class SyncEngine {
   // scoped to config entries so it can't touch vault files (and vice-versa,
   // guarded in push()).
   private async pushConfig(report: SyncReport): Promise<void> {
-    const files = await this.configStore.list();
+    await this.pushListed(report, await this.configStore.list(), (path) => this.configStore.owns(path));
+  }
+
+  // Pushes the hidden folders picked on this device, each against its own
+  // listing.
+  private async pushHidden(report: SyncReport): Promise<void> {
+    for (const folder of this.hidden) {
+      const mine = (path: string) => path.startsWith(folder + "/") && !this.skipsHidden(path);
+      let files: ConfigFile[];
+      try {
+        files = (await this.configStore.listHidden(folder)).filter((f) => mine(f.path));
+      } catch (e) {
+        // Unreadable says nothing about what was deleted: leave it all alone.
+        recordError(report, `push ${folder}: ${e}`, folder, "push");
+        continue;
+      }
+      if (!files.length) {
+        // The whole folder is gone or empty here. The app that owns it may be
+        // rebuilding it, or was removed from this device only, so nothing is
+        // deleted elsewhere: this device just forgets what it had.
+        for (const [id, entry] of Object.entries(this.state.files)) {
+          if (!mine(entry.path)) continue;
+          delete this.state.files[id];
+          await this.base.remove(id);
+        }
+        continue;
+      }
+      await this.pushListed(report, files, mine);
+      if (report.quotaBlocked || report.vaultFrozen) return;
+    }
+  }
+
+  // Uploads what changed among `files` and deletes remotely what is indexed
+  // but no longer there. `mine` tells which indexed paths the listing covers.
+  private async pushListed(report: SyncReport, files: ConfigFile[], mine: (path: string) => boolean): Promise<void> {
     const byPath = new Map<string, [string, IndexEntry]>();
     for (const [id, entry] of Object.entries(this.state.files)) {
-      if (this.configStore.owns(entry.path)) byPath.set(entry.path, [id, entry]);
+      if (mine(entry.path)) byPath.set(entry.path, [id, entry]);
     }
     const seen = new Set<string>(files.map((f) => f.path));
     for (const path of this.blocked.keys()) {
-      if (this.configStore.owns(path) && !seen.has(path)) this.blocked.delete(path);
+      if (mine(path) && !seen.has(path)) this.blocked.delete(path);
     }
 
     const run: PushRun = { report, jobs: [], bytes: 0, halted: false };
@@ -1939,9 +1994,26 @@ export class SyncEngine {
     await this.flush(run);
     if (run.halted) return; // over quota — stop, same as push()
 
-    // Config files indexed but no longer on disk were deleted locally.
-    const missing = [...byPath.values()].filter(([, entry]) => !seen.has(entry.path));
+    // Indexed but no longer on disk: deleted locally. Asked again, because
+    // another program may have been replacing the file during the listing.
+    const missing: [string, IndexEntry][] = [];
+    for (const item of byPath.values()) {
+      const { path } = item[1];
+      if (!seen.has(path) && !(await this.configStore.stat(path).catch(() => null))) missing.push(item);
+    }
     await this.commitDeletes(missing, report);
+  }
+
+  // Paths Obsidian's vault API neither lists nor writes: the config folder and
+  // every other hidden top-level folder, picked or not.
+  private viaAdapter(path: string): boolean {
+    return this.configStore.owns(path) || this.configStore.foreignConfig(path);
+  }
+
+  // In a hidden folder this device doesn't sync, or a file there that never is.
+  private skipsHidden(path: string): boolean {
+    if (!this.configStore.foreignConfig(path)) return false;
+    return !this.hidden.some((f) => path.startsWith(f + "/")) || neverSyncedHidden(path) || isExcluded(path, this.cb.excludes());
   }
 
   // ---- helpers ---------------------------------------------------------------

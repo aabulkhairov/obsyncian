@@ -141,7 +141,7 @@ async function readLocalCopy(deps: CopyDeps, change: ChangeRecord, path: string)
     let bytes: ArrayBuffer;
     let mtime: number;
     let size: number;
-    if (deps.configStore.owns(path)) {
+    if (deps.configStore.owns(path) || deps.configStore.foreignConfig(path)) {
       const st = await deps.configStore.stat(path);
       if (!st) return null;
       bytes = await deps.configStore.read(path);
