@@ -1,4 +1,5 @@
 import { App, Modal, Notice, Platform, PluginSettingTab, Setting } from "obsidian";
+import { hiddenFolderName } from "./configstore";
 import { ApiError, DEFAULT_SERVER_URL, MIRROR_SERVER_URL, findVaultByName, vaultLabel, type VaultDeletionPreview, type VaultInfo } from "./api";
 import { makeKeyCheck, unlock } from "./crypto";
 import { errorText, t, tn, uiLocale, type Key } from "./i18n";
@@ -69,6 +70,7 @@ export interface ObsyncSettings {
   paymentBlocked: boolean;
   reportErrors: boolean;
   syncPlugins: boolean;
+  hiddenFolders: string[]; // other hidden top-level folders this device syncs, e.g. ".beresta"
   showReleaseNotes: boolean;
   // Failed attempts to reach the server, summed up into one report a day —
   // see connectivity.ts.
@@ -154,6 +156,7 @@ export const DEFAULT_SETTINGS: ObsyncSettings = {
   paymentBlocked: false,
   reportErrors: true,
   syncPlugins: false,
+  hiddenFolders: [],
   showReleaseNotes: true,
   connectivity: null,
   publishSites: {},
@@ -488,7 +491,7 @@ export class ObsyncSettingTab extends PluginSettingTab {
       .setDesc(
         // configDir rather than a hardcoded folder name — the config folder
         // is user-configurable and this string is shown to them.
-        t("Syncs your {folder} folder (plugins, themes, snippets, settings) across your devices through the same end-to-end encryption. Only the settings folder this device uses is synced: another device that keeps its settings in a differently named folder (Obsidian's “Override config folder”) is skipped, and other hidden folders such as .trash are never synced. Off by default — desktop-only plugins may not work on mobile, and window layout is not synced. Your Obsyncian login and passphrase are never uploaded. Turn it on across all your devices for best results. It takes effect right away, but Obsidian loads changed plugins and themes only after a restart.", { folder: this.app.vault.configDir })
+        t("Syncs your {folder} folder (plugins, themes, snippets, settings) across your devices through the same end-to-end encryption. Only the settings folder this device uses is synced: another device that keeps its settings in a differently named folder (Obsidian's “Override config folder”) is skipped, and other hidden folders are picked separately below. Off by default — desktop-only plugins may not work on mobile, and window layout is not synced. Your Obsyncian login and passphrase are never uploaded. Turn it on across all your devices for best results. It takes effect right away, but Obsidian loads changed plugins and themes only after a restart.", { folder: this.app.vault.configDir })
       )
       .addToggle((toggle) =>
         toggle.setValue(s.syncPlugins).onChange(async (value) => {
@@ -507,6 +510,8 @@ export class ObsyncSettingTab extends PluginSettingTab {
         })
       );
 
+    void this.displayHiddenFolders(containerEl.createDiv());
+
     new Setting(containerEl)
       .setName(t("Sync now"))
       .addButton((btn) =>
@@ -514,6 +519,45 @@ export class ObsyncSettingTab extends PluginSettingTab {
       );
 
     this.publish.display(containerEl);
+  }
+
+  // Other hidden folders: one to add by name (a second device may not have it
+  // yet), then a switch for each picked or found in the vault.
+  private async displayHiddenFolders(el: HTMLElement): Promise<void> {
+    const s = this.plugin.settings;
+    const configDir = this.app.vault.configDir;
+    const set = async (folder: string, on: boolean) => {
+      const rest = s.hiddenFolders.filter((f) => f !== folder);
+      s.hiddenFolders = on ? [...rest, folder].sort() : rest;
+      await this.plugin.saveSettings();
+      if (on) void this.plugin.syncNow(true);
+    };
+
+    let typed = "";
+    new Setting(el)
+      .setName(t("Hidden folders"))
+      .setDesc(t("Folders whose name starts with a dot, such as .beresta, where some apps and plugins keep their data. Obsidian doesn't show them, so they sync only when picked here. Pick the same ones on every device. Turning one off deletes nothing."))
+      .addText((text) => text.setPlaceholder(".beresta").onChange((value) => { typed = value; }))
+      .addButton((btn) =>
+        btn.setButtonText(t("Add")).onClick(async () => {
+          if (!typed.trim()) return;
+          const folder = hiddenFolderName(typed, configDir);
+          if (!folder) {
+            new Notice(`Syncian: ${t("This folder can't be synced. Enter the name of one hidden folder at the top of the vault, other than .git, .trash and Obsidian's settings.")}`);
+            return;
+          }
+          await set(folder, true);
+          el.empty();
+          await this.displayHiddenFolders(el);
+        })
+      );
+
+    const found = await this.plugin.configStore.findHidden(this.app.vault.getRoot().path).catch(() => []);
+    for (const folder of [...new Set([...s.hiddenFolders, ...found])].sort()) {
+      new Setting(el)
+        .setName(folder)
+        .addToggle((toggle) => toggle.setValue(s.hiddenFolders.includes(folder)).onChange((on) => set(folder, on)));
+    }
   }
 
   // Logged out: one switch between the two ways to log in, then two numbered
