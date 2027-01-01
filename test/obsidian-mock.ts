@@ -133,7 +133,7 @@ export class FakeVault {
       handle.stat = { mtime: stored.mtime, size: stored.bytes.byteLength, ctime: handle.stat.ctime };
       return handle;
     }
-    if (this.folders.has(path)) return new TFolder(path);
+    if (this.folders.has(path) || [...this.files.keys()].some((p) => p.startsWith(path + "/"))) return new TFolder(path);
     return null;
   }
 
@@ -171,7 +171,19 @@ export class FakeVault {
     this.files.set(file.path, { bytes: new Uint8Array(data.slice(0)), mtime: tick() });
   }
 
-  async rename(file: TFile, newPath: string): Promise<void> {
+  async rename(file: TFile | TFolder, newPath: string): Promise<void> {
+    const dir = (p: string) => p.split("/").slice(0, -1).join("/");
+    if (file instanceof TFolder) {
+      if (this.folders.delete(file.path)) this.folders.add(newPath);
+      for (const p of [...this.files.keys()]) if (p.startsWith(file.path + "/")) this._rename(p, newPath + p.slice(file.path.length), true);
+      return;
+    }
+    // Real storage that ignores case moves the file but leaves the folder's
+    // own name as it was, while Obsidian's index says otherwise.
+    const from = dir(file.path), to = dir(newPath);
+    if (this.caseInsensitive && from !== to && from.toLowerCase() === to.toLowerCase()) {
+      throw new Error(`rename: ${file.path} -> ${newPath} doesn't change the folder's name on disk`);
+    }
     this._rename(file.path, newPath);
   }
 
@@ -212,12 +224,12 @@ export class FakeVault {
     this.handles.delete(path);
   }
 
-  _rename(from: string, to: string): void {
+  _rename(from: string, to: string, keepMtime = false): void {
     const stored = this.files.get(from);
     if (!stored) throw new Error(`rename: no such file ${from}`);
     this.files.delete(from);
     this.handles.delete(from);
-    this.files.set(to, { ...stored, mtime: tick() });
+    this.files.set(to, { ...stored, mtime: keepMtime ? stored.mtime : tick() });
   }
 
   snapshot(): Record<string, string> {

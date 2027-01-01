@@ -162,3 +162,53 @@ describe("the same files spelled in different letter case", () => {
     });
   });
 });
+
+describe("changing only the letter case of a folder's name", () => {
+  const rename = (client: ReturnType<typeof makeClient>, from: string, to: string) => client.vault.rename(client.vault.getAbstractFileByPath(from)!, to);
+
+  it.each([[true, true], [true, false], [false, true], [false, false]])("reaches the other computer, edits included (storage ignores case: %s, renames sent: %s)", async (ignoresCase, renames) => {
+    const { server, pc, phone: laptop } = devices();
+    server.inPlaceRenames = renames;
+    pc.vault.caseInsensitive = laptop.vault.caseInsensitive = ignoresCase;
+    pc.vault.write("Photo/short.md", "a");
+    pc.vault.write("Photo/Deep/b.md", "b");
+    pc.vault.write("x.md", "x");
+    await settle(pc, laptop);
+
+    await rename(pc, "Photo", "photo");
+    pc.vault.write("photo/short.md", "edited");
+    laptop.vault.write("Photo/Deep/b.md", "b\nfrom the laptop\n");
+    expect(await settle(pc, laptop, pc, laptop)).toEqual([]);
+
+    const folder = renames ? "photo" : "Photo";
+    const files = (dir: string) => ({ [`${dir}/short.md`]: "edited", [`${dir}/Deep/b.md`]: "b\nfrom the laptop\n", "x.md": "x" });
+    expect(pc.vault.snapshot()).toEqual(files("photo"));
+    expect(laptop.vault.snapshot()).toEqual(files(folder));
+    expect(Object.keys(laptop.state.files)).toHaveLength(3);
+
+    // And back, with an edit from the other side afterwards.
+    await rename(pc, "photo", "Photo");
+    expect(await settle(pc, laptop)).toEqual([]);
+    laptop.vault.write("Photo/short.md", "edited twice");
+    expect(await settle(laptop, pc)).toEqual([]);
+    expect(pc.vault.snapshot()).toEqual({ ...files("Photo"), "Photo/short.md": "edited twice" });
+    expect(laptop.vault.snapshot()).toEqual(pc.vault.snapshot());
+  });
+
+  it("carries along files the change doesn't mention, without sending them anywhere", async () => {
+    const { pc, phone: laptop } = devices();
+    pc.vault.caseInsensitive = false; // two folders are possible here
+    pc.vault.write("Photo/a.md", "a");
+    pc.vault.write("Photo/b.md", "b");
+    await settle(pc, laptop);
+
+    pc.vault._rename("Photo/a.md", "photo/a.md");
+    expect(await settle(pc, laptop)).toEqual([]);
+    expect(laptop.vault.snapshot()).toEqual({ "photo/a.md": "a", "photo/b.md": "b" });
+    expect(pc.vault.snapshot()).toEqual({ "Photo/b.md": "b", "photo/a.md": "a" });
+
+    laptop.vault.write("photo/b.md", "b2");
+    expect(await settle(laptop, pc)).toEqual([]);
+    expect(pc.vault.snapshot()).toEqual({ "Photo/b.md": "b2", "photo/a.md": "a" });
+  });
+});
