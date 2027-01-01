@@ -1,4 +1,4 @@
-import { App, Notice, Platform, TFile, normalizePath } from "obsidian";
+import { App, Notice, Platform, TFile, TFolder, normalizePath } from "obsidian";
 import { ApiClient, ApiError, ChangeRecord, CommitPayload, isExpiredLink, isInterruption, type VaultInfo } from "./api";
 import { BaseStore } from "./basestore";
 import { ConfigFile, ConfigStore, neverSyncedHidden } from "./configstore";
@@ -753,6 +753,7 @@ export class SyncEngine {
       if (list) list.push([id, entry]);
       else gone.set(entry.size, [[id, entry]]);
     }
+    if (gone.size) await this.followCaseChanges(gone, indexed, excludes);
     if (gone.size && this.state.renamesOk) {
       const fresh: TFile[] = []; // not on the index and not an exact copy of anything that went missing
       for (const file of this.app.vault.getFiles()) {
@@ -774,6 +775,75 @@ export class SyncEngine {
     this.standingRenames.clear();
     for (const [id, entry] of Object.entries(this.state.files)) {
       if (entry.serverPath !== undefined) this.standingRenames.set(entry.path, id);
+    }
+  }
+
+  // Only the letter case of a name changed, the file's own or a folder's: the
+  // same file whatever its content, so it isn't left to the comparison of
+  // contents, which a short note edited right after the rename fails. Taken as
+  // a deletion plus a new file it would stay under its old name on the other
+  // devices and never get an edit again. While renames can't be sent, the
+  // server and the other devices simply keep the old spelling.
+  private async followCaseChanges(gone: Map<number, [string, IndexEntry][]>, indexed: Set<string>, excludes: string[]): Promise<void> {
+    const lost = new Map<string, [string, IndexEntry][]>();
+    for (const item of [...gone.values()].flat()) {
+      const key = foldCase(item[1].path);
+      lost.set(key, [...(lost.get(key) ?? []), item]);
+    }
+    for (const file of this.app.vault.getFiles()) {
+      if (indexed.has(file.path) || isExcluded(file.path, excludes)) continue;
+      const key = foldCase(file.path);
+      const twins = lost.get(key);
+      if (twins?.length !== 1) continue; // none, or no telling which
+      lost.delete(key);
+      const [id, entry] = twins[0];
+      if (this.state.renamesOk) this.followMove(id, entry, file);
+      else this.respell(id, entry, file.path);
+      indexed.add(file.path);
+      const left = gone.get(entry.size)!.filter(([other]) => other !== id);
+      if (left.length) gone.set(entry.size, left);
+      else gone.delete(entry.size);
+    }
+  }
+
+  // The file is spelled `path` here; the server keeps its own spelling.
+  private respell(id: string, entry: IndexEntry, path: string): void {
+    const { serverSpelling, ...kept } = entry;
+    const atServer = serverSpelling ?? entry.path;
+    this.updateEntry(id, entry.serverPath === undefined && atServer !== path ? { ...kept, path, serverSpelling: atServer } : { ...kept, path });
+  }
+
+  // The other device changed only the letter case of a folder. On storage that
+  // ignores case, moving the files one by one leaves the folder itself under
+  // its old name while Obsidian lists them under the new one, so the folder is
+  // renamed, and everything in it follows.
+  private async followFolderCase(from: string, to: string): Promise<void> {
+    const old = from.split("/").slice(0, -1);
+    const wanted = to.split("/").slice(0, -1);
+    for (let i = 0; i < Math.min(old.length, wanted.length); i++) {
+      if (old[i] === wanted[i]) continue;
+      if (foldCase(old[i]) !== foldCase(wanted[i])) return;
+      const source = [...wanted.slice(0, i), old[i]].join("/");
+      const target = wanted.slice(0, i + 1).join("/");
+      const folder = this.app.vault.getAbstractFileByPath(source);
+      // Both there: storage that tells them apart, so files do move one by one.
+      if (!(folder instanceof TFolder) || this.app.vault.getAbstractFileByPath(target)) return;
+      try {
+        await this.app.vault.rename(folder, target);
+      } catch {
+        return; // refused (Obsidian on a phone): the file is handled on its own
+      }
+      for (const [id, entry] of Object.entries(this.state.files)) {
+        if (!entry.path.startsWith(source + "/")) continue;
+        const path = target + entry.path.slice(source.length);
+        if (this.standingRenames.get(entry.path) === id) {
+          this.standingRenames.delete(entry.path);
+          this.standingRenames.set(path, id);
+        }
+        this.noteOwnChange(entry.path, null);
+        this.respell(id, entry, path);
+        this.noteOwnWrite(path);
+      }
     }
   }
 
@@ -1086,7 +1156,13 @@ export class SyncEngine {
   // the case of the name: an ordinary rename, applied at the server's path.
   // Another synced file there is a clash, parked and listed.
   private pickSpelling(fileId: string, entry: IndexEntry | undefined, path: string, local: string, report: SyncReport): string {
-    if (local === path || entry?.path === local) return path;
+    if (local === path) return path;
+    // The other device changed the case of the name (a folder, usually). An
+    // ordinary rename, but phones refuse it: their storage calls the new name
+    // taken by the file being moved ("Destination file already exists!", on
+    // every sync, for every file of the folder). There the file stays under
+    // the spelling it has; the server's is remembered and sent back on push.
+    if (entry?.path === local) return Platform.isMobile ? local : path;
     if (Object.entries(this.state.files).some(([id, e]) => id !== fileId && e.path === local)) {
       if (!report.caseClashes.includes(path)) report.caseClashes.push(path);
       throw new RetryLater();
@@ -1182,6 +1258,10 @@ export class SyncEngine {
     // our copy first, so whatever comes next — nothing, a plain update, a
     // merge with local edits — happens at the new path instead of leaving the
     // old file behind to be re-uploaded as a new one.
+    if (entry && entry.path !== path) {
+      await this.followFolderCase(entry.path, path);
+      entry = this.state.files[change.file_id] ?? entry;
+    }
     if (entry && entry.path !== path) {
       const pure = entry.remoteHash === change.ciphertext_hash;
       const file = this.app.vault.getAbstractFileByPath(entry.path);
