@@ -51,7 +51,7 @@ Prices as of December 2026; the current ones are on the [pricing page](https://o
 3. Set an encryption passphrase (strongly recommended — this is what makes your data unreadable to us).
 4. Create a synced vault, or link an existing one from another device.
 
-Sync runs automatically on file changes and on an interval. Commands: **Sync now**, **Pause/resume sync**, **Open sync status**.
+Sync runs automatically on file changes and on an interval. Commands: **Sync now**, **Pause/resume sync**, **Open sync status**, **Open settings**.
 
 ## FAQ
 

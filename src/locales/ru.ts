@@ -63,6 +63,7 @@ export const ru = {
   "Open sync status": "Открыть состояние синхронизации",
   "Open Publish": "Открыть Publish",
   "Sync now": "Синхронизировать",
+  "Open settings": "Открыть настройки",
   "Confirm held deletions": "Подтвердить отложенные удаления",
   "Restore missing files from the server": "Восстановить недостающие файлы с сервера",
   "Pause/resume sync": "Приостановить/возобновить синхронизацию",

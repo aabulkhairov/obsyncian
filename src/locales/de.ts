@@ -64,6 +64,7 @@ export const de: Record<AnyKey, string> = {
   "Open sync status": "Synchronisierungsstatus öffnen",
   "Open Publish": "Publish öffnen",
   "Sync now": "Jetzt synchronisieren",
+  "Open settings": "Einstellungen öffnen",
   "Confirm held deletions": "Zurückgehaltene Löschungen bestätigen",
   "Restore missing files from the server": "Fehlende Dateien vom Server wiederherstellen",
   "Pause/resume sync": "Synchronisierung pausieren/fortsetzen",

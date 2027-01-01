@@ -194,6 +194,7 @@ export default class ObsyncPlugin extends Plugin {
     this.addCommand({ id: "confirm-deletions", name: t("Confirm held deletions"), callback: () => this.resolveHeldDeletions("delete") });
     this.addCommand({ id: "restore-missing", name: t("Restore missing files from the server"), callback: () => this.resolveHeldDeletions("restore") });
     this.addCommand({ id: "toggle-pause", name: t("Pause/resume sync"), callback: () => this.togglePause() });
+    this.addCommand({ id: "open-settings", name: t("Open settings"), callback: () => this.openSettings() });
     this.addCommand({ id: "whats-new", name: t("What's new"), callback: () => new WhatsNewModal(this, notesFor(this.manifest.version)).open() });
 
     // onLayoutReady fires exactly once per Obsidian session — it used to bail
@@ -624,6 +625,14 @@ export default class ObsyncPlugin extends Plugin {
         ...(problems?.length ? { problems: problems.map((p) => ({ ...p, config_dir_custom: this.app.vault.configDir !== ".obsidian" })) } : {}),
       })
       .catch((e) => console.warn("[obsync] failed to report error:", e));
+  }
+
+  // Obsidian's settings on this plugin's tab. `app.setting` isn't in the public
+  // API, so a version without it does nothing rather than throw.
+  openSettings(): void {
+    const { setting } = this.app as unknown as { setting?: { open(): void; openTabById(id: string): void } };
+    setting?.open();
+    setting?.openTabById(this.manifest.id);
   }
 
   async togglePause() {
