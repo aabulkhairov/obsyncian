@@ -182,6 +182,7 @@ export default class ObsyncPlugin extends Plugin {
 
     this.registerView(VIEW_TYPE_OBSYNC, (leaf) => new ObsyncStatusView(leaf, this));
     this.addRibbonIcon("refresh-cw", t("Syncian sync status"), () => this.activateView());
+    this.addCommand({ id: "open-settings", name: t("Open settings"), callback: () => this.openSettings() });
     this.addCommand({ id: "open-status", name: t("Open sync status"), callback: () => this.activateView() });
 
     // Publish gets its own ribbon button and side panel. Hidden until the
@@ -712,6 +713,13 @@ export default class ObsyncPlugin extends Plugin {
     const leaf = this.app.workspace.getRightLeaf(false);
     await leaf?.setViewState({ type: VIEW_TYPE_PUBLISH, active: true });
     if (leaf) await this.app.workspace.revealLeaf(leaf);
+  }
+
+  // app.setting isn't in Obsidian's published types, so don't count on it.
+  private openSettings(): void {
+    const { setting } = this.app as unknown as { setting?: { open?(): void; openTabById?(id: string): unknown } };
+    setting?.open?.();
+    setting?.openTabById?.(this.manifest.id);
   }
 
   async activateView() {

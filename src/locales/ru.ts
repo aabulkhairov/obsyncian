@@ -60,6 +60,7 @@ export const ru = {
   "paused": "пауза",
   "idle": "ожидание",
   "Syncian sync status": "Состояние синхронизации Syncian",
+  "Open settings": "Открыть настройки",
   "Open sync status": "Открыть состояние синхронизации",
   "Open Publish": "Открыть Publish",
   "Sync now": "Синхронизировать",

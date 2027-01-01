@@ -18,6 +18,27 @@ export function notesText(entry: ReleaseNote): string {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.72",
+    notes: [
+      "### ⌨️ Open settings in one step",
+      "New command **“Syncian: Open settings”** in the command palette (Cmd/Ctrl+P) goes straight to the plugin's settings. You can give it a keyboard shortcut too.",
+    ].join("\n"),
+    translations: {
+      ru: [
+        "### ⌨️ Настройки в один шаг",
+        "Новая команда **«Syncian: Открыть настройки»** в палитре команд (Cmd/Ctrl+P) открывает сразу настройки плагина. Ей можно назначить и сочетание клавиш.",
+      ].join("\n"),
+      de: [
+        "### ⌨️ Einstellungen in einem Schritt",
+        "Der neue Befehl **„Syncian: Einstellungen öffnen“** in der Befehlspalette (Cmd/Strg+P) führt direkt zu den Einstellungen des Plugins. Du kannst ihm auch ein Tastenkürzel geben.",
+      ].join("\n"),
+      fr: [
+        "### ⌨️ Les paramètres en une étape",
+        "La nouvelle commande **« Syncian: Ouvrir les paramètres »** de la palette de commandes (Cmd/Ctrl+P) mène directement aux paramètres du plugin. Vous pouvez aussi lui attribuer un raccourci clavier.",
+      ].join("\n"),
+    },
+  },
+  {
     version: "1.0.71",
     notes: [
       "### 📜 Sync history",

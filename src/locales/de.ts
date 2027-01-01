@@ -61,6 +61,7 @@ export const de: Record<AnyKey, string> = {
   "paused": "pausiert",
   "idle": "bereit",
   "Syncian sync status": "Syncian-Synchronisierungsstatus",
+  "Open settings": "Einstellungen öffnen",
   "Open sync status": "Synchronisierungsstatus öffnen",
   "Open Publish": "Publish öffnen",
   "Sync now": "Jetzt synchronisieren",
