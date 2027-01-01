@@ -191,6 +191,7 @@ export class FakeVault {
     if (this.caseInsensitive && from !== to && from.toLowerCase() === to.toLowerCase()) {
       throw new Error(`rename: ${file.path} -> ${newPath} doesn't change the folder's name on disk`);
     }
+    if (this.files.has(newPath)) throw new Error("Destination file already exists!");
     this._rename(file.path, newPath);
   }
 

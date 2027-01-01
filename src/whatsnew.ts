@@ -18,6 +18,27 @@ export function notesText(entry: ReleaseNote): string {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.70",
+    notes: [
+      "### 👯 Identical files no longer stuck after a rename",
+      "If a renamed folder held several files with the same content, older versions could mix up their names, and “Destination file already exists!” came back on every sync. Syncian now sorts the names out by itself. Your files aren't touched.",
+    ].join("\n"),
+    translations: {
+      ru: [
+        "### 👯 Одинаковые файлы больше не застревают после переименования",
+        "Если в переименованной папке было несколько файлов с одинаковым содержимым, прежние версии могли перепутать их имена, и ошибка «Destination file already exists!» повторялась при каждой синхронизации. Теперь Syncian сам разбирается с именами. Ваши файлы при этом не меняются.",
+      ].join("\n"),
+      de: [
+        "### 👯 Gleiche Dateien bleiben nach dem Umbenennen nicht mehr hängen",
+        "Lagen in einem umbenannten Ordner mehrere Dateien mit gleichem Inhalt, konnten ältere Versionen ihre Namen verwechseln, und „Destination file already exists!“ kam bei jeder Synchronisierung wieder. Syncian ordnet die Namen jetzt selbst. Deine Dateien bleiben unverändert.",
+      ].join("\n"),
+      fr: [
+        "### 👯 Les fichiers identiques ne restent plus bloqués après un renommage",
+        "Si un dossier renommé contenait plusieurs fichiers au contenu identique, les versions précédentes pouvaient confondre leurs noms, et « Destination file already exists! » revenait à chaque synchronisation. Syncian remet maintenant les noms en ordre tout seul. Vos fichiers ne sont pas modifiés.",
+      ].join("\n"),
+    },
+  },
+  {
     version: "1.0.69",
     notes: [
       "### 🔠 Renaming “library” to “Library”",

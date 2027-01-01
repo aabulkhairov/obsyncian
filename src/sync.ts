@@ -847,6 +847,24 @@ export class SyncEngine {
     }
   }
 
+  // The server wants this file where another synced file with the very same
+  // content sits, one that is itself due elsewhere: another device renamed
+  // their folder and took the copies for one another (up to 1.0.68). Neither
+  // could ever move, each one's place being taken. The files are alike, so the
+  // two entries trade paths and nothing on disk is touched. Each path keeps
+  // its own mtime and size, so an edit not sent yet is still seen as one.
+  private tradePlaces(fileId: string, entry: IndexEntry, path: string): IndexEntry | null {
+    const found = Object.entries(this.state.files).find(([id, e]) => id !== fileId && e.path === path);
+    if (!found) return null;
+    const [otherId, other] = found;
+    if (other.localHash !== entry.localHash || entry.serverPath !== undefined || other.serverPath !== undefined) return null;
+    if (![entry.path, path].every((p) => this.app.vault.getAbstractFileByPath(p) instanceof TFile)) return null;
+    this.updateEntry(otherId, { ...other, path: entry.path, mtime: entry.mtime, size: entry.size });
+    const moved = { ...entry, path, mtime: other.mtime, size: other.size };
+    this.updateEntry(fileId, moved);
+    return moved;
+  }
+
   // The entry follows its file to the file's new path and remembers where the
   // server still has it.
   private followMove(id: string, entry: IndexEntry, file: TFile): void {
@@ -1265,7 +1283,9 @@ export class SyncEngine {
     if (entry && entry.path !== path) {
       const pure = entry.remoteHash === change.ciphertext_hash;
       const file = this.app.vault.getAbstractFileByPath(entry.path);
-      if (file instanceof TFile && (pure || !this.app.vault.getAbstractFileByPath(path))) {
+      const swapped = pure ? this.tradePlaces(change.file_id, entry, path) : null;
+      if (swapped) entry = swapped;
+      else if (file instanceof TFile && (pure || !this.app.vault.getAbstractFileByPath(path))) {
         const from = entry.path;
         await this.ensureFolder(path);
         // vault.rename, not fileManager.renameFile: that one rewrites links in

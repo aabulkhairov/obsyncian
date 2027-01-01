@@ -264,3 +264,60 @@ describe("a folder whose name changes only in letter case", () => {
     expect(phone.vault.snapshot()).toEqual({ "Библиотека/a.md": "a" });
   });
 });
+
+// Up to 1.0.68 a computer that renamed a folder in letter case paired files of
+// equal content at random, so copies traded ids, and the other device could
+// move neither: each one's place was taken by the other.
+describe("identical files that traded names on the server", () => {
+  async function traded() {
+    const { server, pc, phone } = devices();
+    const names = ["a", "b", "c", "d"].map((n) => `lib/${n}.md`);
+    for (const n of names) pc.vault.write(n, "same");
+    pc.vault.write("lib/own.md", "own");
+    await settle(pc, phone);
+    // What the old plugin sent: the folder renamed and back, the same names in
+    // the end, each on another file's id.
+    const ids = names.map((n) => Object.entries(pc.state.files).find(([, e]) => e.path === n)![0]);
+    const move = async (to: (i: number) => string) => {
+      const from = ids.map((id) => pc.state.files[id].path);
+      for (const n of from) pc.vault._rename(n, n.startsWith("lib/") ? n.replace("lib/", "Lib/") : n.replace("Lib/", "lib/"));
+      ids.forEach((id, i) => {
+        const { stat } = pc.vault.getAbstractFileByPath(to(i)) as unknown as { stat: { mtime: number; size: number } };
+        pc.state.files[id] = { ...pc.state.files[id], path: to(i), mtime: stat.mtime, size: stat.size, serverPath: from[i] };
+      });
+      expect((await pc.engine.sync())?.errors).toEqual([]);
+    };
+    await move((i) => names[(i + 1) % 4].replace("lib/", "Lib/"));
+    await move((i) => names[(i + 1) % 4]);
+    expect(ids.map((id) => pc.state.files[id].path)).toEqual(names.map((_, i) => names[(i + 1) % 4]));
+    return { server, pc, phone, names, ids };
+  }
+
+  it("settle on the other device without touching a file", async () => {
+    const { pc, phone, names, ids } = await traded();
+    const before = phone.vault.snapshot();
+    expect(await settle(pc, phone)).toEqual([]);
+    expect(phone.vault.snapshot()).toEqual(before);
+    expect(ids.map((id) => phone.state.files[id].path)).toEqual(ids.map((id) => pc.state.files[id].path));
+    expect(new Set(ids.map((id) => phone.state.files[id].path))).toEqual(new Set(names));
+
+    // From then on an edit lands in the file of the same name, both ways.
+    phone.vault.write("lib/a.md", "from the phone");
+    expect(await settle(phone, pc)).toEqual([]);
+    pc.vault.write("lib/b.md", "from the computer");
+    expect(await settle(pc, phone)).toEqual([]);
+    const after = { ...before, "lib/a.md": "from the phone", "lib/b.md": "from the computer" };
+    expect(pc.vault.snapshot()).toEqual(after);
+    expect(phone.vault.snapshot()).toEqual(after);
+  });
+
+  it("keep an edit made here before the names arrive", async () => {
+    const { pc, phone } = await traded();
+    await pc.engine.sync();
+    phone.vault.write("lib/c.md", "edited here, offline");
+    expect(await settle(phone, pc)).toEqual([]);
+    expect(phone.vault.snapshot()["lib/c.md"]).toBe("edited here, offline");
+    expect(pc.vault.snapshot()).toEqual(phone.vault.snapshot());
+    expect(Object.keys(pc.vault.snapshot())).toHaveLength(5);
+  });
+});
