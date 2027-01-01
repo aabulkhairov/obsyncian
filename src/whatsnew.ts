@@ -18,6 +18,27 @@ export function notesText(entry: ReleaseNote): string {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.68",
+    notes: [
+      "### 🗂 Hidden folders can sync too",
+      "Some apps and plugins keep their data in a folder whose name starts with a dot, such as `.beresta`. Obsidian doesn't show these folders, and until now Syncian skipped them. Pick the ones you need under “Hidden folders” in Syncian's settings, on every device.",
+    ].join("\n"),
+    translations: {
+      ru: [
+        "### 🗂 Скрытые папки тоже синхронизируются",
+        "Некоторые приложения и плагины хранят данные в папке, имя которой начинается с точки, например `.beresta`. Obsidian такие папки не показывает, и раньше Syncian их пропускал. Выберите нужные в настройках Syncian, в пункте «Скрытые папки», на каждом устройстве.",
+      ].join("\n"),
+      de: [
+        "### 🗂 Auch versteckte Ordner werden synchronisiert",
+        "Manche Apps und Erweiterungen speichern ihre Daten in einem Ordner, dessen Name mit einem Punkt beginnt, zum Beispiel `.beresta`. Obsidian zeigt solche Ordner nicht an, und bisher hat Syncian sie übersprungen. Wähle die gewünschten in den Einstellungen von Syncian unter „Versteckte Ordner“ aus, auf jedem Gerät.",
+      ].join("\n"),
+      fr: [
+        "### 🗂 Les dossiers cachés se synchronisent aussi",
+        "Certaines applications et certains modules gardent leurs données dans un dossier dont le nom commence par un point, comme `.beresta`. Obsidian n'affiche pas ces dossiers et, jusqu'ici, Syncian les ignorait. Choisissez ceux qu'il vous faut dans les paramètres de Syncian, sous « Dossiers cachés », sur chaque appareil.",
+      ].join("\n"),
+    },
+  },
+  {
     version: "1.0.67",
     notes: [
       "### 💤 Picks up where it left off after sleep",
