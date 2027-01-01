@@ -1156,7 +1156,13 @@ export class SyncEngine {
   // the case of the name: an ordinary rename, applied at the server's path.
   // Another synced file there is a clash, parked and listed.
   private pickSpelling(fileId: string, entry: IndexEntry | undefined, path: string, local: string, report: SyncReport): string {
-    if (local === path || entry?.path === local) return path;
+    if (local === path) return path;
+    // The other device changed the case of the name (a folder, usually). An
+    // ordinary rename, but phones refuse it: their storage calls the new name
+    // taken by the file being moved ("Destination file already exists!", on
+    // every sync, for every file of the folder). There the file stays under
+    // the spelling it has; the server's is remembered and sent back on push.
+    if (entry?.path === local) return Platform.isMobile ? local : path;
     if (Object.entries(this.state.files).some(([id, e]) => id !== fileId && e.path === local)) {
       if (!report.caseClashes.includes(path)) report.caseClashes.push(path);
       throw new RetryLater();

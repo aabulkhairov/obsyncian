@@ -171,7 +171,14 @@ export class FakeVault {
     this.files.set(file.path, { bytes: new Uint8Array(data.slice(0)), mtime: tick() });
   }
 
+  // Android's storage refuses to rename a file to the same name in other
+  // letter case: "Destination file already exists!".
+  renameRefusesCaseChange = false;
+
   async rename(file: TFile | TFolder, newPath: string): Promise<void> {
+    if (this.renameRefusesCaseChange && file.path !== newPath && file.path.toLowerCase() === newPath.toLowerCase()) {
+      throw new Error("Destination file already exists!");
+    }
     const dir = (p: string) => p.split("/").slice(0, -1).join("/");
     if (file instanceof TFolder) {
       if (this.folders.delete(file.path)) this.folders.add(newPath);

@@ -212,3 +212,55 @@ describe("changing only the letter case of a folder's name", () => {
     expect(pc.vault.snapshot()).toEqual({ "Photo/b.md": "b2", "photo/a.md": "a" });
   });
 });
+
+describe("a folder whose name changes only in letter case", () => {
+  it("is not an error on a phone that refuses such a rename, and the server keeps the new spelling", async () => {
+    const { Platform } = await import("obsidian");
+    const { pc, phone } = devices();
+    phone.vault.renameRefusesCaseChange = true;
+    const as = async (isMobile: boolean, client: ReturnType<typeof makeClient>) => {
+      Platform.isMobile = isMobile;
+      try { return await settle(client); } finally { Platform.isMobile = false; }
+    };
+    const folder = (from: string, to: string) => pc.vault.rename(pc.vault.getAbstractFileByPath(from)!, to);
+
+    pc.vault.write("библиотека/a.md", "a");
+    pc.vault.write("библиотека/b.md", "b");
+    await as(false, pc);
+    expect(await as(true, phone)).toEqual([]);
+
+    await folder("библиотека", "Библиотека");
+    expect(await as(false, pc)).toEqual([]);
+    expect(await as(true, phone)).toEqual([]);
+    expect(phone.vault.snapshot()).toEqual({ "библиотека/a.md": "a", "библиотека/b.md": "b" });
+
+    // An edit on the phone must not send the old spelling back to the server.
+    phone.vault.write("библиотека/a.md", "a2");
+    expect(await as(true, phone)).toEqual([]);
+    expect(await as(false, pc)).toEqual([]);
+    expect(pc.vault.snapshot()).toEqual({ "Библиотека/a.md": "a2", "Библиотека/b.md": "b" });
+
+    // Renamed back: nothing to do on the phone, and nothing to complain about.
+    await folder("Библиотека", "библиотека");
+    expect(await as(false, pc)).toEqual([]);
+    expect(await as(true, phone)).toEqual([]);
+    expect(phone.vault.snapshot()).toEqual(pc.vault.snapshot());
+  });
+
+  it("is not an error on a phone that already holds the files under the other spelling", async () => {
+    const { Platform } = await import("obsidian");
+    const { pc, phone } = devices();
+    pc.vault.write("Библиотека/a.md", "a");
+    await settle(pc, phone);
+    phone.vault.renameRefusesCaseChange = true;
+    await pc.vault.rename(pc.vault.getAbstractFileByPath("Библиотека")!, "библиотека");
+    await settle(pc);
+    Platform.isMobile = true;
+    try {
+      expect(await settle(phone)).toEqual([]);
+    } finally {
+      Platform.isMobile = false;
+    }
+    expect(phone.vault.snapshot()).toEqual({ "Библиотека/a.md": "a" });
+  });
+});

@@ -18,6 +18,27 @@ export function notesText(entry: ReleaseNote): string {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.69",
+    notes: [
+      "### 🔠 Renaming “library” to “Library”",
+      "Changing only the letter case of a folder's name could fill the phone with “Destination file already exists!” errors. Phones don't allow such a rename, so the folder there now keeps its old name and syncs as usual. On computers the new name arrives in full, along with edits made right after the rename.",
+    ].join("\n"),
+    translations: {
+      ru: [
+        "### 🔠 «библиотека» → «Библиотека»",
+        "Если в имени папки менялся только регистр буквы, телефон мог показать множество ошибок «Destination file already exists!». Телефоны не разрешают такое переименование, поэтому теперь папка на них остаётся под прежним именем и синхронизируется как обычно. На компьютеры новое имя приходит полностью, вместе с правками, сделанными сразу после переименования.",
+      ].join("\n"),
+      de: [
+        "### 🔠 „bibliothek“ → „Bibliothek“",
+        "Wenn sich im Namen eines Ordners nur die Groß- und Kleinschreibung änderte, konnte das Handy viele Fehler „Destination file already exists!“ melden. Handys erlauben so eine Umbenennung nicht, deshalb behält der Ordner dort jetzt seinen alten Namen und wird normal synchronisiert. Auf Computern kommt der neue Name vollständig an, samt Änderungen direkt nach dem Umbenennen.",
+      ].join("\n"),
+      fr: [
+        "### 🔠 « bibliothèque » → « Bibliothèque »",
+        "Changer seulement une majuscule ou une minuscule dans le nom d'un dossier pouvait remplir le téléphone d'erreurs « Destination file already exists! ». Les téléphones refusent ce changement : le dossier y garde donc son ancien nom et se synchronise normalement. Sur les ordinateurs, le nouveau nom arrive en entier, avec les modifications faites juste après.",
+      ].join("\n"),
+    },
+  },
+  {
     version: "1.0.68",
     notes: [
       "### 🗂 Hidden folders can sync too",
