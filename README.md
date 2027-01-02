@@ -1,57 +1,107 @@
 # Syncian — by Obsyncian
 
-![Obsyncian — end-to-end encrypted sync and backup for your Obsidian vault](images/banner.svg)
+<p>
+<picture>
+  <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/aabulkhairov/obsyncian/main/images/hero-phone.png">
+  <img src="https://raw.githubusercontent.com/aabulkhairov/obsyncian/main/images/hero.png" width="100%" alt="Obsyncian: your vault, the same on every device. A note written on a laptop shows up on a phone.">
+</picture>
+</p>
 
 **Syncian is a paid, managed sync service for your vault: one always-on encrypted copy that every device syncs against.** You install the plugin, enter a login code and set a passphrase. There is no storage bucket, server or Git repository to set up, and you don't need a Dropbox, S3 or WebDAV account.
 
-**Pay by card, or in crypto (USDT, TON and other coins) for 6 months or a year.** Single files can be up to 25 MB on Lite, 100 MB on Standard and 250 MB on Plus.
+The first day is free, no card needed. After that, from $34.90 a year.
 
-| | |
-|---|---|
-| **What it is** | Hosted sync and backup, run by Obsyncian. Storage is included. |
-| **Price** | Lite $34.90 a year ($3.49 monthly) · Standard $48 a year ($5 monthly) · Plus $96 a year ($10 monthly) |
-| **Free plan** | None. The first day is free on Lite limits, no card needed, and starts when you connect a vault. In Telegram you get 7 days instead for joining our channel. 14-day refund on any charge. |
-| **Lite** | 1 GB, 1 vault, files up to 25 MB |
-| **Standard** | 5 GB, 3 vaults, files up to 100 MB, share a vault with 5 people |
-| **Plus** | 20 GB, 20 vaults, files up to 250 MB, share a vault with 100 people |
-| **Encryption** | AES-256-GCM on your device, contents and file names, once you set a passphrase |
-| **Platforms** | Windows, macOS, Linux, iOS, Android. Mobile syncs while the app is open. |
-| **Languages** | English, Russian, German and French, following Obsidian's own language setting |
-| **Payment** | Card on obsyncian.com, or USDT, TON and other coins through Crypto Bot in Telegram. Crypto is a one-off invoice for 6 months ($18.90, $27 or $54) or a year, and never renews by itself. |
-| **Version history** | Earlier versions and deleted files for 30 days, restored from inside Obsidian and decrypted on your device. |
+<a href="https://community.obsidian.md/plugins/obsyncian"><img src="https://raw.githubusercontent.com/aabulkhairov/obsyncian/main/images/btn-install.png" height="46" alt="Install in Obsidian"></a> <a href="https://obsyncian.com/pricing"><img src="https://raw.githubusercontent.com/aabulkhairov/obsyncian/main/images/btn-pricing.png" height="46" alt="Pricing"></a> <a href="https://obsyncian.com"><img src="https://raw.githubusercontent.com/aabulkhairov/obsyncian/main/images/btn-website.png" height="46" alt="Website"></a>
+
+Works on Windows, macOS, Linux, iOS and Android, in English, Russian, German and French. Mobile syncs while the app is open, because mobile systems don't allow background sync for any plugin.
+
+## Your notes stay yours
+
+<p>
+<picture>
+  <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/aabulkhairov/obsyncian/main/images/encryption-phone.png">
+  <img src="https://raw.githubusercontent.com/aabulkhairov/obsyncian/main/images/encryption.png" width="100%" alt="A note is readable on your laptop and phone. Our server only holds a scrambled name and scrambled data.">
+</picture>
+</p>
+
+Set an encryption passphrase when linking your vault (strongly recommended). File contents **and file names** are then encrypted on your device with AES-256-GCM and a PBKDF2-derived key (600k iterations) before anything is uploaded. Our servers and storage only see ciphertext and random IDs. Without a passphrase, sync works but data is stored unencrypted.
+
+[How encryption works](https://obsyncian.com/encryption) · [Privacy policy](https://obsyncian.com/privacy)
+
+## Two devices never overwrite each other
+
+<p>
+<picture>
+  <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/aabulkhairov/obsyncian/main/images/merge-phone.png">
+  <img src="https://raw.githubusercontent.com/aabulkhairov/obsyncian/main/images/merge.png" width="100%" alt="Edits made to different lines on a laptop and a phone are merged into one note. If the same words changed, a conflict copy is saved next to the original.">
+</picture>
+</p>
+
+Every change is version-checked on the server. Edits that don't overlap are merged into one note. When two devices touch the very same words, you get both versions, one saved next to the original as `Name (conflict 2026-07-04 1130).md`.
+
+## Getting started
+
+<p>
+<picture>
+  <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/aabulkhairov/obsyncian/main/images/setup-phone.png">
+  <img src="https://raw.githubusercontent.com/aabulkhairov/obsyncian/main/images/setup.png" width="100%" alt="Three steps: log in with an email code, set a passphrase, create a vault.">
+</picture>
+</p>
+
+1. Install and enable the plugin, then open **Settings → Syncian**.
+2. Log in: type your email, press **Email me a code**, and enter the six digits. (The Telegram tab works too: our bot sends the code.)
+3. Set an encryption passphrase (strongly recommended: this is what makes your data unreadable to us).
+4. Create a synced vault, or link an existing one from another device. Already syncing somewhere? **Settings → Syncian → Connect another device** there shows a QR code that takes care of steps 2 and 4.
+
+Sync runs automatically on file changes and on an interval. Commands: **Sync now**, **Pause/resume sync**, **Open sync status**.
+
+## Version history and shared vaults
+
+<p>
+<picture>
+  <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/aabulkhairov/obsyncian/main/images/history-sharing-phone.png">
+  <img src="https://raw.githubusercontent.com/aabulkhairov/obsyncian/main/images/history-sharing.png" width="100%" alt="A list of earlier versions of a note with Restore buttons, and a shared vault with three people.">
+</picture>
+</p>
+
+**Version history.** Earlier versions and deleted files are kept for 30 days. Run **Show earlier versions of this file** or **Open deleted files** from the command palette; they are decrypted on your device.
+
+**Sharing** (Standard and Plus). Invite someone by email from your account on obsyncian.com, or from the Telegram bot. They accept, and the vault appears in their plugin as "@you — Vault name". You can revoke access just as easily.
+
+## Publish notes as a website
+
+<p>
+<picture>
+  <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/aabulkhairov/obsyncian/main/images/publish-phone.png">
+  <img src="https://raw.githubusercontent.com/aabulkhairov/obsyncian/main/images/publish.png" width="100%" alt="Notes ticked in Obsidian become a website at obsyncian.com/p/garden.">
+</picture>
+</p>
+
+Run **Open Publish**, create a site and tick the notes you want on it. They get an address at `obsyncian.com/p/<name>`. Published notes leave end-to-end encryption: a readable copy is stored on our servers so visitors can see it. Everything else stays as it was. On Standard and Plus a site can be private, for readers you approve.
+
+[More about Publish](https://obsyncian.com/publish)
+
+## Plans
+
+| | Lite | Standard | Plus |
+|---|---|---|---|
+| **Yearly** | **$34.90** | **$48** | **$96** |
+| **Monthly** | $3.49 | $5 | $10 |
+| **6 months, crypto** | $18.90 | $27 | $54 |
+| **Storage** | 1 GB | 5 GB | 20 GB |
+| **Vaults** | 1 | 3 | 20 |
+| **Largest file** | 25 MB | 100 MB | 250 MB |
+| **People you can share a vault with** | – | 5 | 100 |
+| **Published sites** | 1 | 3 | 10 |
+
+- **No free plan.** The first day is free on Lite limits and starts when you connect a vault. In Telegram you get 7 days instead for joining our channel. Any charge can be refunded for 14 days.
+- **Payment.** By card on obsyncian.com, or in USDT, TON and other coins through Crypto Bot in Telegram. Crypto is a one-off invoice for 6 months or a year, and never renews by itself.
 
 Prices as of December 2026; the current ones are on the [pricing page](https://obsyncian.com/pricing).
 
 **Who it's for:** people who want their vault on a phone and a computer without running anything themselves, at a lower price per GB than the official Sync, or who can't pay for the official Sync with their card.
 
 **Who should pick something else:** if you need version history longer than 30 days, or want first-party support, use the official Obsidian Sync. If you want free and don't mind setup, Syncthing, Remotely Save and Self-hosted LiveSync all work.
-
-**[Website](https://obsyncian.com)** · **[Telegram bot](https://t.me/ObsyncianOfficialBot)** · **[Pricing](https://obsyncian.com/pricing)** · **[How encryption works](https://obsyncian.com/encryption)** · **[Privacy policy](https://obsyncian.com/privacy)**
-
----
-
-## Why Obsyncian
-
-🔐 **We can't read your notes.** Set an encryption passphrase when linking your vault (strongly recommended) and file contents **and file names** are encrypted on your device — AES-256-GCM with a PBKDF2-derived key (600k iterations) — before anything is uploaded. Our servers and storage only ever see ciphertext and random IDs. Without a passphrase, sync works but data is stored unencrypted.
-
-🛟 **Your notes can't be silently lost.** Every change is version-checked on the server, so two devices can never overwrite each other. If you edit the same note in two places, edits that don't overlap are merged into one note; when they touch the very same words you get *both* versions — one saved next to the original as `Name (conflict 2026-07-04 1130).md`. Deletes are tombstones rather than instant erasure, and replaced file versions are kept on the server for 30 days: **Show earlier versions of this file** and **Open deleted files** in the command palette bring them back.
-
-⚡️ **Zero setup.** Install → get a login code by email → set a passphrase → done. No VPS, no SSH keys, no CouchDB, no cloud-storage accounts to wire up.
-
-📱 **Desktop and mobile.** Windows, macOS, Linux, iOS, Android. Syncs while the app is open (mobile operating systems don't allow background sync for any plugin).
-
-👥 **Share a vault** (paid plans): invite someone by email from your account on obsyncian.com, or from the Telegram bot — they accept and the vault appears in their plugin as "@you — Vault name". Revoke access just as easily.
-
-💳 **Payment that works where you live.** Pay by card on obsyncian.com, monthly or yearly, or in USDT and other cryptocurrencies through Telegram's Crypto Bot, for 6 months or a year.
-
-## Getting started
-
-1. Install and enable the plugin, then open **Settings → Syncian**.
-2. Log in: type your email, press **Email me a code**, and enter the six digits. (The Telegram tab works too: our bot sends the code.)
-3. Set an encryption passphrase (strongly recommended — this is what makes your data unreadable to us).
-4. Create a synced vault, or link an existing one from another device. Already syncing somewhere? **Settings → Syncian → Connect another device** there shows a QR code that takes care of steps 2 and 4.
-
-Sync runs automatically on file changes and on an interval. Commands: **Sync now**, **Pause/resume sync**, **Open sync status**.
 
 ## FAQ
 
@@ -76,6 +126,8 @@ Architecture: encrypted file bytes travel directly between your device and objec
 ## Self-hosting
 
 The plugin lets you point **Server URL** at any compatible API instance. The server implementation is not published yet; a self-hosting guide is planned.
+
+Questions? Write to us through the [Telegram bot](https://t.me/ObsyncianOfficialBot).
 
 ---
 
