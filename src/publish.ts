@@ -274,6 +274,44 @@ export function isPublicNote(markdown: string): boolean {
   return /^public[ \t]*:[ \t]*["']?(true|yes)["']?[ \t]*(#.*)?$/im.test(front[0]);
 }
 
+// A note's `access:` property: the parts of a private site it belongs to
+// (months of a course, say), so the owner can open the site to a reader part
+// by part. "all" marks a note for every reader. Read in each form Obsidian
+// writes a property: text ("a, b" is two labels), [a, b], or a list below it.
+export function accessLabels(markdown: string): string[] {
+  const front = markdown.replace(/^﻿/, "").match(FRONTMATTER);
+  if (!front) return [];
+  const lines = front[0].split(/\r?\n/);
+  const at = lines.findIndex((l) => /^access[ \t]*:([ \t]|$)/i.test(l));
+  if (at === -1) return [];
+  const value = uncomment(lines[at].slice(lines[at].indexOf(":") + 1));
+  let raw: string[];
+  if (value) {
+    const list = value.match(/^\[(.*)\]$/);
+    raw = splitLabels(list ? list[1] : value);
+  } else {
+    raw = [];
+    for (const line of lines.slice(at + 1)) {
+      if (/^\s*(#.*)?$/.test(line)) continue;
+      const item = line.match(/^[ \t]*-[ \t]+(.*)$/);
+      if (!item) break;
+      raw.push(uncomment(item[1]));
+    }
+  }
+  const labels = raw.map((l) => l.replace(/^(["'])(.*)\1$/, "$2").replace(/\s+/g, " ").trim()).filter(Boolean);
+  return [...new Set(labels)];
+}
+
+// Splits on commas outside quotes.
+function splitLabels(text: string): string[] {
+  return (text.match(/\s*(?:"[^"]*"|'[^']*'|[^,]+)/g) ?? []).map((l) => l.trim());
+}
+
+// A YAML value without its trailing comment.
+function uncomment(value: string): string {
+  return value.replace(/^((?:"[^"]*"|'[^']*'|[^"'#]|(?<=\S)#|["'])*?)[ \t]+#.*$/, "$1").trim();
+}
+
 // PublishRenderer#mask_code, mirrored: fenced blocks and inline code are
 // lifted out before any rewriting and put back after, so a note ABOUT
 // wikilink syntax publishes verbatim.
@@ -579,6 +617,7 @@ export async function buildManifest(source: PublishSource, sel: PublishSelection
   // Pass 1: read every note once, and find what it points at.
   const bodies = new Map<string, string>();
   const publicPaths = new Set<string>();
+  const access = new Map<string, string[]>();
   const referenced = new Set<string>();
   const boardPaths = new Set<string>();
   for (const [i, note] of notes.entries()) {
@@ -590,6 +629,7 @@ export async function buildManifest(source: PublishSource, sel: PublishSelection
     }
     const raw = await source.read(note.path);
     if (isPublicNote(raw)) publicPaths.add(note.path);
+    access.set(note.path, accessLabels(raw));
     const body = stripFrontmatter(raw);
     bodies.set(note.path, body);
     for (const ref of referencedFiles(body, note.path, (l, f) => source.resolve(l, f))) referenced.add(ref);
@@ -658,7 +698,9 @@ export async function buildManifest(source: PublishSource, sel: PublishSelection
     const title = stem(path);
     let marker: BoardMarker = { kind, scene: null, title };
     try {
-      const board = readBoard(await source.read(path), path);
+      const raw = await source.read(path);
+      access.set(path, accessLabels(raw));
+      const board = readBoard(raw, path);
       if (board) {
         const imageDigests = new Map<string, { digest: string; mimeType: string }>();
         const imagePaths: string[] = [];
@@ -745,6 +787,8 @@ export async function buildManifest(source: PublishSource, sel: PublishSelection
     const excerpt = board ? clip(boardTexts.get(note.path) ?? "") || undefined : excerptFor(content);
     if (excerpt) page.excerpt = excerpt;
     if (publicPaths.has(note.path)) page.public = true;
+    const labels = access.get(note.path);
+    if (labels?.length) page.access = labels;
     return page;
   });
 
