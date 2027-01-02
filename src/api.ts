@@ -178,7 +178,7 @@ export type PublishCommitResult =
 // Announced on every authenticated request so the server knows what this
 // plugin can receive. 2: handles a change that moves a file and alters its
 // content at once — what makes in-place renames safe to send to it.
-export const SYNC_PROTOCOL = "2";
+export const SYNC_PROTOCOL = "3";
 
 const REQUEST_TIMEOUT_MS = 10_000;
 // A batch is up to batch_limit files' worth of work for the server (it checks
@@ -334,7 +334,8 @@ export class ApiClient {
     return this.req("POST", "/v1/installs", payload, false, 5_000);
   }
 
-  config(): Promise<{ telegram_bot: string | null; telegram_login: boolean }> {
+  // plugin_version: the newest release, from servers that say.
+  config(): Promise<{ telegram_bot: string | null; telegram_login: boolean; plugin_version?: string }> {
     return this.req("GET", "/v1/config", undefined, false);
   }
 

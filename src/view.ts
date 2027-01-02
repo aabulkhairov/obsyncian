@@ -114,6 +114,15 @@ export class ObsyncStatusView extends ItemView {
 
     this.renderHeld(el);
 
+    if (this.plugin.newerVersion) {
+      const line = el.createDiv({ cls: "obsync-update" });
+      line.createSpan({ text: `${t("Version {version} is out.", { version: this.plugin.newerVersion })} ` });
+      line.createEl("a", { text: t("Update"), href: "obsidian://show-plugin?id=obsyncian" });
+    }
+    if (ss.foldersOk === false) {
+      el.createDiv({ cls: "obsync-muted obsync-update", text: t("Empty folders sync once all your devices have the latest Syncian.") });
+    }
+
     const stats = el.createDiv({ cls: "obsync-stats" });
     addRow(stats, t("Vault"), s.vaultName || "—");
     addRow(stats, t("Last sync"), ss.lastSyncAt ? relativeTime(ss.lastSyncAt) : t("never"));

@@ -35,7 +35,13 @@ export function conflictPath(path: string, now: Date = new Date()): string {
   const dot = name.lastIndexOf(".");
   const base = dot > 0 ? name.slice(0, dot) : name;
   const ext = dot > 0 ? name.slice(dot) : "";
-  return `${dir}${base} (conflict ${stamp})${ext}`;
+  // Storage takes names of up to 255 bytes: 127 Cyrillic letters, and the
+  // stamp needs 27 of them.
+  const suffix = ` (conflict ${stamp})${ext}`;
+  const room = 255 - new TextEncoder().encode(suffix).length;
+  let kept = base;
+  while (kept && new TextEncoder().encode(kept).length > room) kept = [...kept].slice(0, -1).join("");
+  return `${dir}${kept.trimEnd()}${suffix}`;
 }
 
 export function dirname(path: string): string {

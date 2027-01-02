@@ -462,6 +462,12 @@ export const de: Record<AnyKey, string> = {
   "{n} error:|{n} errors:": "{n} Fehler:|{n} Fehler:",
   "…and {n} more (see console)": "…und {n} weitere (siehe Konsole)",
 
+  // updates and folders
+  "version {version} is out. Open the Syncian panel to update, on your other devices too.": "Version {version} ist da. Aktualisiere über die Syncian-Leiste, auch auf deinen anderen Geräten.",
+  "Version {version} is out.": "Version {version} ist da.",
+  "Update": "Aktualisieren",
+  "Empty folders sync once all your devices have the latest Syncian.": "Leere Ordner werden synchronisiert, sobald alle deine Geräte das neueste Syncian haben.",
+
   // historyview.ts
   "Open sync history": "Synchronisierungsverlauf öffnen",
   "Show held deletions": "Zurückgehaltene Löschungen anzeigen",

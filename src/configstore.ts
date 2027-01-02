@@ -1,4 +1,5 @@
 import { DataAdapter, normalizePath } from "obsidian";
+import { FOLDERS_DIR } from "./folders";
 
 export interface ConfigFile {
   path: string; // vault-relative, e.g. ".obsidian/plugins/calendar/main.js"
@@ -31,7 +32,8 @@ export interface ConfigStore {
 
 // Folders nobody can pick: Git's own data breaks when its files arrive one by
 // one, and .trash is what was deleted on this device only.
-const NEVER_HIDDEN = [".git", ".trash"];
+// Syncian keeps its own list of folders in the last one.
+const NEVER_HIDDEN = [".git", ".trash", FOLDERS_DIR];
 
 // What the person typed (or a folder found on disk) as the name of a hidden
 // folder to sync, or null when it can't be one: only a folder at the top of

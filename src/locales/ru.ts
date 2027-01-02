@@ -461,6 +461,12 @@ export const ru = {
   "{n} error:|{n} errors:": "{n} ошибка:|{n} ошибки:|{n} ошибок:",
   "…and {n} more (see console)": "…и ещё {n} (см. консоль)",
 
+  // updates and folders
+  "version {version} is out. Open the Syncian panel to update, on your other devices too.": "вышла версия {version}. Обновить можно на панели Syncian, на других устройствах тоже.",
+  "Version {version} is out.": "Вышла версия {version}.",
+  "Update": "Обновить",
+  "Empty folders sync once all your devices have the latest Syncian.": "Пустые папки начнут синхронизироваться, когда на всех ваших устройствах будет последняя версия Syncian.",
+
   // historyview.ts
   "Open sync history": "Открыть историю синхронизации",
   "Show held deletions": "Показать отложенные удаления",

@@ -18,6 +18,51 @@ export function notesText(entry: ReleaseNote): string {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.73",
+    notes: [
+      "### 📁 Folders sync too, even empty ones",
+      "Create, rename or delete a folder on one device and the others follow. Empty folders that differ today will appear on all your devices once; delete the ones you don't need on any of them. This starts when **all your devices** have version 1.0.73, so please update each one.",
+      "",
+      "### 🛡️ Safer moves and renames",
+      "We ran tens of thousands of random sync histories and fixed what they turned up: notes that could vanish when an old name was reused, edits that stayed on one device, and “Destination file already exists!” that never went away.",
+      "",
+      "### ⚡ Changes arrive sooner",
+      "Edits made on two devices at nearly the same moment no longer wait for the next timed sync.",
+    ].join("\n"),
+    translations: {
+      ru: [
+        "### 📁 Папки тоже синхронизируются, даже пустые",
+        "Создайте, переименуйте или удалите папку на одном устройстве, и на других произойдёт то же самое. Пустые папки, которые сейчас различаются, один раз появятся на всех устройствах; ненужные удалите на любом из них. Это заработает, когда версия 1.0.73 будет на **всех ваших устройствах**, поэтому обновите каждое.",
+        "",
+        "### 🛡️ Надёжнее переносы и переименования",
+        "Мы прогнали десятки тысяч случайных историй синхронизации и исправили то, что нашлось: заметка могла пропасть, если старое имя использовали снова, правка могла остаться на одном устройстве, а ошибка «Destination file already exists!» не уходила.",
+        "",
+        "### ⚡ Изменения приходят быстрее",
+        "Правки, сделанные на двух устройствах почти одновременно, больше не ждут следующей синхронизации по таймеру.",
+      ].join("\n"),
+      de: [
+        "### 📁 Auch Ordner werden synchronisiert, sogar leere",
+        "Erstelle, benenne oder lösche einen Ordner auf einem Gerät, und die anderen ziehen nach. Leere Ordner, die sich heute unterscheiden, erscheinen einmalig auf allen Geräten; lösche die überflüssigen auf einem beliebigen. Das beginnt, sobald **alle deine Geräte** Version 1.0.73 haben, also aktualisiere bitte jedes.",
+        "",
+        "### 🛡️ Sichereres Verschieben und Umbenennen",
+        "Wir haben Zehntausende zufällige Synchronisierungsverläufe durchgespielt und behoben, was dabei auffiel: Notizen, die bei einem wiederverwendeten Namen verschwinden konnten, Änderungen, die auf einem Gerät blieben, und „Destination file already exists!“, das nie verschwand.",
+        "",
+        "### ⚡ Änderungen kommen schneller an",
+        "Fast gleichzeitige Änderungen auf zwei Geräten warten nicht mehr auf die nächste zeitgesteuerte Synchronisierung.",
+      ].join("\n"),
+      fr: [
+        "### 📁 Les dossiers se synchronisent aussi, même vides",
+        "Créez, renommez ou supprimez un dossier sur un appareil, et les autres suivent. Les dossiers vides qui diffèrent aujourd'hui apparaîtront une fois sur tous vos appareils ; supprimez ceux dont vous n'avez pas besoin sur n'importe lequel. Cela commence quand **tous vos appareils** ont la version 1.0.73 : pensez à mettre chacun à jour.",
+        "",
+        "### 🛡️ Déplacements et renommages plus sûrs",
+        "Nous avons rejoué des dizaines de milliers d'historiques de synchronisation aléatoires et corrigé ce qu'ils ont révélé : des notes qui pouvaient disparaître quand un ancien nom était réutilisé, des modifications restées sur un seul appareil, et « Destination file already exists! » qui ne partait jamais.",
+        "",
+        "### ⚡ Les changements arrivent plus vite",
+        "Des modifications faites presque en même temps sur deux appareils n'attendent plus la prochaine synchronisation programmée.",
+      ].join("\n"),
+    },
+  },
+  {
     version: "1.0.72",
     notes: [
       "### ⌨️ Open settings in one step",

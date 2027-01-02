@@ -143,6 +143,8 @@ export class FakeApi {
   legacy = false;
   // Test hook: false while some device on the vault runs an older plugin.
   inPlaceRenames = true;
+  // The oldest protocol spoken on the vault otherwise; 3 syncs folders too.
+  protocol = 2;
 
   // Requests by endpoint, so tests can count round trips.
   calls: Record<string, number> = {};
@@ -172,7 +174,7 @@ export class FakeApi {
     const changes = all.slice(0, this.pageSize);
     const page: ChangesPage = { latest_revision: vault.latestRevision, changes, has_more: all.length > changes.length };
     if (this.legacy) return page;
-    return { ...page, min_protocol: this.inPlaceRenames ? 2 : 1, batch_limit: this.batchLimit, skip_deleted_through: skip };
+    return { ...page, min_protocol: this.inPlaceRenames ? this.protocol : 1, batch_limit: this.batchLimit, skip_deleted_through: skip };
   }
 
   async presignUploads(vaultId: string, sizes: number[]) {

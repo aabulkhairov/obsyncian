@@ -11,7 +11,7 @@ import { summarize, type ProblemSummary } from "./diagnose";
 import { errorText, t, tn } from "./i18n";
 import { ChangeSignal, LocalChanges } from "./signal";
 import { hostOf, noteConnectivity } from "./connectivity";
-import { SyncEngine, SyncReport, SyncState, adoptVaultState, emptySyncState } from "./sync";
+import { FOLDER_MADE, SyncEngine, SyncReport, SyncState, adoptVaultState, emptySyncState } from "./sync";
 import { HeldDeletionsModal, SyncHistoryModal, heldNotice } from "./historyview";
 import { SyncJournal } from "./journal";
 import { VaultEncryption } from "./encrypt";
@@ -37,6 +37,8 @@ const PENDING_BACKOFF_BASE_MS = 2_000;
 const PENDING_BACKOFF_MAX_MS = 60_000;
 const WAKE_SYNC_AFTER_MS = 60_000;
 const PLAN_CHECK_EVERY_MS = 15 * 60_000;
+const UPDATE_CHECK_EVERY_MS = 6 * 3_600_000;
+const UPDATE_GRACE_MS = 24 * 3_600_000;
 const LAST_SYNC_SAVE_EVERY_MS = 10 * 60_000;
 
 // Thrown when the vault is encrypted and no passphrase is stored on this device.
@@ -140,8 +142,8 @@ export default class ObsyncPlugin extends Plugin {
       }
       const revision = this.signalledRevision;
       this.signalledRevision = 0;
-      // Our own commit echoed back, or something a pull has already covered.
-      if (this.engine.isOwnRevision(revision) || revision <= this.syncState.cursor) return;
+      // Our own commits echoed back, or something a pull has already covered.
+      if (this.engine.onlyOwnSince(revision)) return;
       void this.syncNow(true);
     }, 1_000, true);
     this.signal = new ChangeSignal({
@@ -232,8 +234,7 @@ export default class ObsyncPlugin extends Plugin {
       if (this.settings.encryption) void this.resumeEncryption();
       else void this.syncNow(true);
       this.registerEvent(this.app.vault.on("create", (file) => {
-        if (!(file instanceof TFile)) return; // an empty folder is nothing to sync
-        changes.note(file.path, file.stat.mtime);
+        changes.note(file.path, file instanceof TFile ? file.stat.mtime : FOLDER_MADE);
         scheduleSync();
       }));
       this.registerEvent(this.app.vault.on("modify", (file) => {
@@ -249,7 +250,8 @@ export default class ObsyncPlugin extends Plugin {
           changes.note(oldPath, null);
           changes.note(file.path, file.stat.mtime);
         } else {
-          changes.noteUnknown();
+          changes.note(oldPath, null);
+          changes.note(file.path, FOLDER_MADE);
         }
         scheduleSync();
       }));
@@ -263,6 +265,8 @@ export default class ObsyncPlugin extends Plugin {
       // Paused for lack of a plan: look every so often whether one has been
       // bought, and carry on by itself — not only after "Sync now".
       this.registerInterval(window.setInterval(() => void this.resumeIfPaid(), PLAN_CHECK_EVERY_MS));
+      void this.checkForUpdate();
+      this.registerInterval(window.setInterval(() => void this.checkForUpdate(), UPDATE_CHECK_EVERY_MS));
       this.registerDomEvent(document, "visibilitychange", () => {
         if (document.visibilityState !== "visible") return;
         const unfinished = this.lastReport?.interrupted || this.lastReport?.offline;
@@ -527,6 +531,35 @@ export default class ObsyncPlugin extends Plugin {
     void this.syncNow();
   }
 
+  // A newer release, once it has been out for a day (the directory takes a
+  // while to offer it). Obsidian never updates plugins by itself, and fixes
+  // only help those who have them.
+  newerVersion: string | null = null;
+
+  private async checkForUpdate(): Promise<void> {
+    const key = "syncian-update-seen";
+    try {
+      const latest = (await this.api.config()).plugin_version;
+      if (!latest || compareVersions(latest, this.manifest.version) <= 0) {
+        this.newerVersion = null;
+        return;
+      }
+      const seen = this.app.loadLocalStorage(key) as { version: string; at: number; told?: boolean } | null;
+      if (seen?.version !== latest) {
+        this.app.saveLocalStorage(key, { version: latest, at: Date.now() });
+        return;
+      }
+      if (Date.now() - seen.at < UPDATE_GRACE_MS) return;
+      this.newerVersion = latest;
+      this.refreshViews();
+      if (seen.told) return;
+      this.app.saveLocalStorage(key, { ...seen, told: true });
+      new Notice(`Syncian: ${t("version {version} is out. Open the Syncian panel to update, on your other devices too.", { version: latest })}`, 15_000);
+    } catch {
+      // Offline: the next check will do.
+    }
+  }
+
   hideHeldNotice(): void {
     this.heldNotice?.hide();
     this.heldNotice = null;
@@ -760,7 +793,7 @@ export default class ObsyncPlugin extends Plugin {
   // (deleted while the plugin was off, or left behind by an old bug).
   private async gcBaseStore() {
     for (const id of await this.baseStore.list()) {
-      if (!this.syncState.files[id]) await this.baseStore.remove(id);
+      if (!this.syncState.files[id] && !id.startsWith("_")) await this.baseStore.remove(id);
     }
   }
 
