@@ -1040,7 +1040,7 @@ export async function publishSelection(opts: {
 
 // --- errors -------------------------------------------------------------------
 
-const UPGRADE_HINT = "To raise it, open the Obsyncian bot and run /upgrade, or see obsyncian.com/subscription.";
+const UPGRADE_HINT = "To raise it, open your account at obsyncian.com/account.";
 
 // What to tell the author when a publish (or a site operation) fails. Billing
 // limits name the way out; protocol errors say plainly that it's a bug.
