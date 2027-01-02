@@ -337,12 +337,15 @@ describe("manifest", () => {
     const src = new MemorySource()
       .note("Club/December.md", "---\naccess: декабрь 26\n---\ntext")
       .note("Club/Rules.md", "text")
+      .note("Club/Plan.whiteboard.md", "---\naccess: декабрь 26\n---\n```whiteboard\n{\"type\":\"whiteboard\",\"elements\":{\"a\":{\"type\":\"text\",\"text\":\"Plan\"}}}\n```\n")
       .note("Club/Board.excalidraw.md", "---\nexcalidraw-plugin: parsed\naccess: [all]\n---\n# Excalidraw Data\n## Drawing\n```json\n{\"type\":\"excalidraw\",\"elements\":[]}\n```\n");
     const m = await buildManifest(src, sel([""]));
     const byPath = Object.fromEntries(m.pages.map((p) => [p.path, p]));
     expect(byPath["Club/December.md"].access).toEqual(["декабрь 26"]);
     expect(byPath["Club/December.md"].content_markdown).not.toMatch(/access:/);
     expect(byPath["Club/Board.excalidraw.md"].access).toEqual(["all"]);
+    expect(byPath["Club/Plan.whiteboard.md"].access).toEqual(["декабрь 26"]);
+    expect(byPath["Club/Plan.whiteboard.md"].content_markdown).toMatch(/"kind":"whiteboard","scene":"[0-9a-f]{64}"/);
     expect(byPath["Club/Rules.md"]).not.toHaveProperty("access");
   });
 

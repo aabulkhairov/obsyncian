@@ -18,6 +18,51 @@ export function notesText(entry: ReleaseNote): string {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.75",
+    notes: [
+      "### 🧩 Canvases from Claude, on your site",
+      "On a canvas in Claude, select all and copy, then paste into a note on your computer. Syncian saves it in your vault as a file of its own, and when you publish the note, readers can drag, zoom and open it full screen.",
+      "",
+      "### 🔑 Open a private site in parts",
+      "Add an `access` property to your notes, for example `access: January`. Your AI assistant, connected to your Obsyncian account, can then open only the chosen parts to a reader. Notes without the property stay closed to that reader, and people you let into the whole site still see everything.",
+      "",
+      "### ✉️ Login opens on Email",
+      "Email is now the first tab on the login screen. Telegram is right next to it, and if you log in with Telegram, nothing changes for you.",
+    ].join("\n"),
+    translations: {
+      ru: [
+        "### 🧩 Канвасы из Claude на сайте",
+        "В канвасе Claude выдели всё, скопируй и вставь в заметку на компьютере. Syncian сохранит его в хранилище отдельным файлом, а после публикации заметки читатели смогут двигать его, приближать и открывать на весь экран.",
+        "",
+        "### 🔑 Закрытый сайт можно открывать по частям",
+        "Добавь заметкам свойство `access`, например `access: январь`. ИИ-ассистент, подключённый к твоему аккаунту Obsyncian, откроет читателю только выбранные части. Заметки без этого свойства останутся для него закрыты, а те, кому открыт весь сайт, по-прежнему видят всё.",
+        "",
+        "### ✉️ Вход начинается с почты",
+        "На экране входа первой теперь открывается вкладка «Почта». Telegram рядом, и если вход был через него, ничего не изменится.",
+      ].join("\n"),
+      de: [
+        "### 🧩 Canvas aus Claude auf deiner Website",
+        "Wähle in einem Canvas in Claude alles aus, kopiere es und füge es am Computer in eine Notiz ein. Syncian speichert es als eigene Datei im Vault, und wenn du die Notiz veröffentlichst, können Leser es verschieben, zoomen und im Vollbild öffnen.",
+        "",
+        "### 🔑 Private Website in Teilen freigeben",
+        "Gib deinen Notizen die Eigenschaft `access`, zum Beispiel `access: Januar`. Dein KI-Assistent, der mit deinem Obsyncian-Konto verbunden ist, kann einem Leser dann nur die gewählten Teile öffnen. Notizen ohne diese Eigenschaft bleiben für ihn geschlossen, und wer die ganze Website lesen darf, sieht weiterhin alles.",
+        "",
+        "### ✉️ Anmeldung beginnt mit E-Mail",
+        "E-Mail ist jetzt der erste Tab bei der Anmeldung. Telegram steht direkt daneben, und wenn du dich damit anmeldest, ändert sich für dich nichts.",
+      ].join("\n"),
+      fr: [
+        "### 🧩 Les canevas de Claude sur votre site",
+        "Dans un canevas de Claude, sélectionnez tout, copiez, puis collez dans une note sur votre ordinateur. Syncian l'enregistre dans le coffre comme un fichier à part, et une fois la note publiée, les lecteurs peuvent le déplacer, zoomer et l'ouvrir en plein écran.",
+        "",
+        "### 🔑 Ouvrir un site privé par parties",
+        "Ajoutez la propriété `access` à vos notes, par exemple `access: janvier`. Votre assistant IA, connecté à votre compte Obsyncian, peut alors n'ouvrir à un lecteur que les parties choisies. Les notes sans cette propriété lui restent fermées, et ceux qui ont accès à tout le site voient toujours tout.",
+        "",
+        "### ✉️ La connexion s'ouvre sur l'e-mail",
+        "L'e-mail est désormais le premier onglet de l'écran de connexion. Telegram est juste à côté, et si vous l'utilisez, rien ne change pour vous.",
+      ].join("\n"),
+    },
+  },
+  {
     version: "1.0.74",
     notes: [
       "### 🕘 Earlier versions and deleted files",
