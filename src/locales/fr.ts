@@ -213,6 +213,7 @@ export const fr: Record<AnyKey, string> = {
   "couldn't save the selection — {error}": "impossible d'enregistrer la sélection — {error}",
   "{name} (whole vault)": "{name} (tout le coffre)",
   "Excalidraw board": "Dessin Excalidraw",
+  "Whiteboard": "Tableau blanc",
   "Couldn't count the selection: {error}": "Impossible de compter la sélection : {error}",
   "{n} changed": "modifiées : {n}",
   "{n} note|{n} notes": "{n} note|{n} notes",
@@ -541,4 +542,14 @@ export const fr: Record<AnyKey, string> = {
   "this link is incomplete. Scan the code again.": "ce lien est incomplet. Scannez le code à nouveau.",
   "connected to \"{name}\" — syncing.": "connecté à « {name} » — synchronisation.",
   "the plugin's saved state was damaged, so the last good copy is in use. Nothing to do.": "l'état enregistré du module était endommagé : la dernière copie intacte est utilisée. Rien à faire.",
+
+  // whiteboardpaste.ts
+  "canvas saved to your vault. It shows in full on your published site.": "canevas enregistré dans le coffre. Il s'affiche en entier sur votre site publié.",
+  "{n} picture couldn't be copied from Claude.|{n} pictures couldn't be copied from Claude.": "{n} image n'a pas pu être copiée depuis Claude.|{n} images n'ont pas pu être copiées depuis Claude.",
+  "couldn't save the canvas, so only its text was pasted.": "impossible d'enregistrer le canevas : seul son texte a été collé.",
+  "Canvas": "Canevas",
+  "Canvas from Claude": "Canevas de Claude",
+  "This canvas can't be read.": "Ce canevas est illisible.",
+  "A canvas from Claude. It is drawn on your published site; keep the block below as it is.": "Un canevas de Claude. Il est dessiné sur votre site publié ; laissez le bloc ci-dessous tel quel.",
+  "{n} item, shown on your published site|{n} items, shown on your published site": "{n} élément, affiché sur votre site publié|{n} éléments, affichés sur votre site publié",
 };

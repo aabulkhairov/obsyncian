@@ -21,6 +21,7 @@ import { FileVersions } from "./versions";
 import { VersionsModal } from "./versionsview";
 import { ObsyncStatusView, VIEW_TYPE_OBSYNC } from "./view";
 import { PUBLISH_ICON, PublishPanelView, VIEW_TYPE_PUBLISH } from "./publishpanel";
+import { registerWhiteboardPaste } from "./whiteboardpaste";
 import { WhatsNewModal, compareVersions, notesFor, notesSince } from "./whatsnew";
 
 interface PersistedData {
@@ -220,6 +221,8 @@ export default class ObsyncPlugin extends Plugin {
         return true;
       },
     });
+
+    registerWhiteboardPaste(this);
 
     this.addCommand({ id: "sync-now", name: t("Sync now"), callback: () => this.syncNow() });
     this.addCommand({ id: "sync-history", name: t("Open sync history"), callback: () => new SyncHistoryModal(this).open() });

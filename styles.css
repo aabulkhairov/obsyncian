@@ -294,6 +294,18 @@
   color: var(--color-green);
 }
 
+.obsync-whiteboard-card {
+  padding: 16px;
+  text-align: center;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 10px;
+}
+
+.obsync-whiteboard-card-sub {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
 .obsync-picker-board {
   color: var(--text-muted);
   margin-right: 2px;

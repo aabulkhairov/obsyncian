@@ -212,6 +212,7 @@ export const ru = {
   "couldn't save the selection — {error}": "не удалось сохранить выбор — {error}",
   "{name} (whole vault)": "{name} (всё хранилище)",
   "Excalidraw board": "Доска Excalidraw",
+  "Whiteboard": "Доска",
   "Couldn't count the selection: {error}": "Не удалось посчитать выбранное: {error}",
   "{n} changed": "изменений: {n}",
   "{n} note|{n} notes": "{n} заметка|{n} заметки|{n} заметок",
@@ -540,4 +541,14 @@ export const ru = {
   "this link is incomplete. Scan the code again.": "ссылка неполная. Отсканируйте код ещё раз.",
   "connected to \"{name}\" — syncing.": "подключено к «{name}» — синхронизируем.",
   "the plugin's saved state was damaged, so the last good copy is in use. Nothing to do.": "сохранённое состояние плагина было повреждено, поэтому взята последняя целая копия. Делать ничего не нужно.",
+
+  // whiteboardpaste.ts
+  "canvas saved to your vault. It shows in full on your published site.": "канвас сохранён в хранилище. Целиком он виден на опубликованном сайте.",
+  "{n} picture couldn't be copied from Claude.|{n} pictures couldn't be copied from Claude.": "Из Claude не удалось скопировать {n} картинку.|Из Claude не удалось скопировать {n} картинки.|Из Claude не удалось скопировать {n} картинок.",
+  "couldn't save the canvas, so only its text was pasted.": "не удалось сохранить канвас, поэтому вставлен только его текст.",
+  "Canvas": "Канвас",
+  "Canvas from Claude": "Канвас из Claude",
+  "This canvas can't be read.": "Этот канвас не удаётся прочитать.",
+  "A canvas from Claude. It is drawn on your published site; keep the block below as it is.": "Канвас из Claude. Он нарисуется на опубликованном сайте, блок ниже менять не нужно.",
+  "{n} item, shown on your published site|{n} items, shown on your published site": "{n} элемент, показывается на опубликованном сайте|{n} элемента, показываются на опубликованном сайте|{n} элементов, показываются на опубликованном сайте",
 } as const;

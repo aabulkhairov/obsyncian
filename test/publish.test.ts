@@ -337,12 +337,15 @@ describe("manifest", () => {
     const src = new MemorySource()
       .note("Club/December.md", "---\naccess: декабрь 26\n---\ntext")
       .note("Club/Rules.md", "text")
+      .note("Club/Plan.whiteboard.md", "---\naccess: декабрь 26\n---\n```whiteboard\n{\"type\":\"whiteboard\",\"elements\":{\"a\":{\"type\":\"text\",\"text\":\"Plan\"}}}\n```\n")
       .note("Club/Board.excalidraw.md", "---\nexcalidraw-plugin: parsed\naccess: [all]\n---\n# Excalidraw Data\n## Drawing\n```json\n{\"type\":\"excalidraw\",\"elements\":[]}\n```\n");
     const m = await buildManifest(src, sel([""]));
     const byPath = Object.fromEntries(m.pages.map((p) => [p.path, p]));
     expect(byPath["Club/December.md"].access).toEqual(["декабрь 26"]);
     expect(byPath["Club/December.md"].content_markdown).not.toMatch(/access:/);
     expect(byPath["Club/Board.excalidraw.md"].access).toEqual(["all"]);
+    expect(byPath["Club/Plan.whiteboard.md"].access).toEqual(["декабрь 26"]);
+    expect(byPath["Club/Plan.whiteboard.md"].content_markdown).toMatch(/"kind":"whiteboard","scene":"[0-9a-f]{64}"/);
     expect(byPath["Club/Rules.md"]).not.toHaveProperty("access");
   });
 
@@ -696,6 +699,29 @@ describe("diagrams", () => {
     await publishManifest(api(fake), fake.site.id, m, src);
     expect(fake.storage.has(sceneObject.digest)).toBe(true);
     expect(fake.storage.has(image.digest)).toBe(true);
+  });
+
+  it("publishes a whiteboard as a page and as an embed", async () => {
+    const board = { type: "whiteboard", version: 1, order: ["a", "i"], elements: {
+      a: { type: "shape", kind: "rounded", x: 0, y: 0, w: 10, h: 10, text: "**Vault**" },
+      i: { type: "image", x: 0, y: 0, w: 10, h: 10, src: "[[shot.png]]" },
+    } };
+    const src = new MemorySource()
+      .note("Notes/Plan.md", "The board:\n![[Путь заметки.whiteboard]]\nDone.")
+      .note("Notes/Путь заметки.whiteboard.md", "```json\n" + JSON.stringify(board) + "\n```\n")
+      .bin("Pictures/shot.png", [0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+    const m = await buildManifest(src, sel(["Notes"]));
+
+    const sceneObject = m.objects.find((o) => o.content_type === "application/json")!;
+    const image = m.objects.find((o) => o.content_type === "image/png")!;
+    expect(JSON.parse(new TextDecoder().decode(m.generated.get(sceneObject.digest))).elements.i.asset).toBe(image.digest);
+    expect(m.attachments).toEqual(["Pictures/shot.png"]);
+    expect(m.skipped).toEqual([]);
+    const marker = `{"kind":"whiteboard","scene":"${sceneObject.digest}","title":"Путь заметки"`;
+    expect(m.pages.find((p) => p.path === "Notes/Plan.md")!.content_markdown).toBe(`The board:\n\n\`\`\`obsyncian-diagram\n${marker}}\n\`\`\`\n\nDone.`);
+    expect(m.pages.find((p) => p.path === "Notes/Путь заметки.whiteboard.md")).toMatchObject({
+      slug: "put-zametki", title: "Путь заметки", excerpt: "Vault", content_markdown: `\`\`\`obsyncian-diagram\n${marker},"page":true}\n\`\`\`\n`,
+    });
   });
 
   it("shrinks big images placed in a board", async () => {

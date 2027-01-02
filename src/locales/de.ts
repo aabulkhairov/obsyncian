@@ -213,6 +213,7 @@ export const de: Record<AnyKey, string> = {
   "couldn't save the selection — {error}": "Die Auswahl konnte nicht gespeichert werden — {error}",
   "{name} (whole vault)": "{name} (ganzer Vault)",
   "Excalidraw board": "Excalidraw-Zeichnung",
+  "Whiteboard": "Whiteboard",
   "Couldn't count the selection: {error}": "Die Auswahl konnte nicht gezählt werden: {error}",
   "{n} changed": "{n} geändert",
   "{n} note|{n} notes": "{n} Notiz|{n} Notizen",
@@ -541,4 +542,14 @@ export const de: Record<AnyKey, string> = {
   "this link is incomplete. Scan the code again.": "Der Link ist unvollständig. Scanne den Code noch einmal.",
   "connected to \"{name}\" — syncing.": "mit „{name}“ verbunden — wird synchronisiert.",
   "the plugin's saved state was damaged, so the last good copy is in use. Nothing to do.": "Der gespeicherte Zustand des Plugins war beschädigt, daher wird die letzte heile Kopie verwendet. Du musst nichts tun.",
+
+  // whiteboardpaste.ts
+  "canvas saved to your vault. It shows in full on your published site.": "Canvas im Vault gespeichert. Vollständig zu sehen ist er auf deiner veröffentlichten Website.",
+  "{n} picture couldn't be copied from Claude.|{n} pictures couldn't be copied from Claude.": "{n} Bild konnte nicht aus Claude kopiert werden.|{n} Bilder konnten nicht aus Claude kopiert werden.",
+  "couldn't save the canvas, so only its text was pasted.": "Canvas konnte nicht gespeichert werden, daher wurde nur der Text eingefügt.",
+  "Canvas": "Canvas",
+  "Canvas from Claude": "Canvas aus Claude",
+  "This canvas can't be read.": "Dieser Canvas kann nicht gelesen werden.",
+  "A canvas from Claude. It is drawn on your published site; keep the block below as it is.": "Ein Canvas aus Claude. Er wird auf deiner veröffentlichten Website gezeichnet; lass den Block unten unverändert.",
+  "{n} item, shown on your published site|{n} items, shown on your published site": "{n} Element, zu sehen auf deiner veröffentlichten Website|{n} Elemente, zu sehen auf deiner veröffentlichten Website",
 };

@@ -18,7 +18,7 @@
 // sync codec is never involved, so an encrypted vault publishes the plaintext
 // of exactly the notes that were picked, and nothing ciphertext-shaped can end
 // up on a public page.
-import { BoardMarker, MermaidMarker, boardScene, boardText, dataUrlBytes, diagramFence, isBoardPath, mermaidSources, mermaidType, parseBoard, replaceMermaid, standaloneSvg, withReaderLineColors } from "./publishdiagrams";
+import { BoardMarker, MermaidMarker, boardKind, dataUrlBytes, diagramFence, isBoardPath, mermaidSources, mermaidType, readBoard, replaceMermaid, standaloneSvg, withReaderLineColors } from "./publishdiagrams";
 import { ApiError, isConnectionLoss, type ApiClient, type PublishObjectInput, type PublishPageInput, type PublishSiteInfo } from "./api";
 import { isExcluded, pool } from "./sync";
 import { errorText, t } from "./i18n";
@@ -176,15 +176,15 @@ export function emptySelection(): PublishSelection {
   return { include: [], exclude: [] };
 }
 
-// What can be a page of a site: markdown notes, and Excalidraw boards
-// (`.excalidraw.md`, or a bare `.excalidraw`), each shown as the board alone.
+// What can be a page of a site: markdown notes, and boards (`.excalidraw.md`,
+// a bare `.excalidraw`, or `.whiteboard.md`), each shown as the board alone.
 export function isPublishablePage(path: string): boolean {
   return /\.md$/i.test(path) || isBoardPath(path);
 }
 
-// A page's name as people know it: no ".md", no ".excalidraw".
+// A page's name as people know it: no ".md", no ".excalidraw", no ".whiteboard".
 export function pageName(name: string): string {
-  return name.replace(/\.excalidraw(\.md)?$/i, "").replace(/\.md$/i, "");
+  return name.replace(/\.excalidraw(\.md)?$|\.whiteboard(\.md)?$/i, "").replace(/\.md$/i, "");
 }
 
 // --- the vault, as publishing sees it --------------------------------------
@@ -346,7 +346,7 @@ export interface LinkContext {
   slugOf(path: string): string | undefined;
   // Digest of an uploaded attachment, or undefined if it couldn't be read.
   digestOf(path: string): string | undefined;
-  // The marker for an embedded Excalidraw board (see publishdiagrams.ts), or
+  // The marker for an embedded board (see publishdiagrams.ts), or
   // undefined when boards aren't being published.
   boardOf?(path: string): string | undefined;
   // How an embedded note (![[Note]]) is written. Pages leave this unset and
@@ -393,7 +393,7 @@ function rewriteTarget(ctx: LinkContext, embed: boolean, rawTarget: string, labe
   const target = ctx.resolve(linkpath, ctx.path);
   const shown = label ?? (subpath && !subpath.startsWith("^") ? `${stem(linkpath)} > ${subpath.split("#").pop()}` : stem(linkpath));
 
-  // An embedded Excalidraw board becomes a diagram card, on lines of its own.
+  // An embedded board becomes a diagram card, on lines of its own.
   if (embed && target && isBoardPath(target)) {
     const marker = ctx.boardOf?.(target);
     if (marker) return `\n${marker}\n`;
@@ -447,7 +447,7 @@ export function rewriteMarkdown(body: string, ctx: LinkContext): string {
   );
 }
 
-// The Excalidraw boards a note embeds, resolved.
+// The boards a note embeds, resolved.
 export function referencedBoards(body: string, path: string, resolve: (linkpath: string, from: string) => string | null): string[] {
   const found = new Set<string>();
   rewriteMarkdown(body, {
@@ -689,17 +689,18 @@ export async function buildManifest(source: PublishSource, sel: PublishSelection
     return digest;
   };
 
-  // Pass 2b: Excalidraw boards — scene data plus the images placed in them.
+  // Pass 2b: boards — scene data plus the images placed in them.
   const boards = new Map<string, BoardMarker>();
   const boardTexts = new Map<string, string>(); // for a board page's excerpt
   const pagePaths = new Set(notes.map((n) => n.path));
   for (const path of [...boardPaths].sort(comparePaths)) {
+    const kind = boardKind(path);
     const title = stem(path);
-    let marker: BoardMarker = { kind: "excalidraw", scene: null, title };
+    let marker: BoardMarker = { kind, scene: null, title };
     try {
       const raw = await source.read(path);
       access.set(path, accessLabels(raw));
-      const board = parseBoard(raw, path);
+      const board = readBoard(raw, path);
       if (board) {
         const imageDigests = new Map<string, { digest: string; mimeType: string }>();
         const imagePaths: string[] = [];
@@ -722,9 +723,9 @@ export async function buildManifest(source: PublishSource, sel: PublishSelection
           if (smaller) ({ data, contentType: mimeType } = smaller);
           imageDigests.set(id, { digest: await addGenerated(data, { content_type: mimeType, kind: "asset", source_path: path }), mimeType });
         }
-        const scene = new TextEncoder().encode(boardScene(board, imageDigests)).buffer as ArrayBuffer;
-        marker = { kind: "excalidraw", scene: await addGenerated(scene, { content_type: "application/json", kind: "block", source_path: path }), title };
-        boardTexts.set(path, boardText(board));
+        const scene = new TextEncoder().encode(board.scene(imageDigests)).buffer as ArrayBuffer;
+        marker = { kind, scene: await addGenerated(scene, { content_type: "application/json", kind: "block", source_path: path }), title };
+        boardTexts.set(path, board.text);
         // Leaving the vault like any attachment, so the consent step lists
         // them (a board that is a page of its own is listed as one already).
         for (const file of pagePaths.has(path) ? imagePaths : [path, ...imagePaths]) if (!attachments.includes(file)) attachments.push(file);
