@@ -184,11 +184,12 @@ function sameJson(x: Json | undefined, y: Json | undefined): boolean {
 
 // Key-by-key merge of a settings file (.obsidian/*.json, plugin data.json).
 // A key only one side changed takes that side's value; nested objects merge
-// recursively; a key both sides changed to different values takes the
-// remote's — settings have no meaningful "both", and the remote is the one
-// every other device already agreed on. Arrays are values, not merged.
-// Without a base, a key is "changed" on whichever side has it. Returns null
-// when any side isn't a JSON object.
+// recursively; lists both sides changed are put together (see mergeLists);
+// any other key both sides changed to different values takes the remote's —
+// settings have no meaningful "both", and the remote is the one every other
+// device already agreed on. Without a base, a key is "changed" on whichever
+// side has it. A file that is itself a list (community-plugins.json) merges
+// as one. Returns null when the sides are neither two objects nor two lists.
 export function mergeJson(base: string | null, local: string, remote: string): string | null {
   let o: Json | undefined, a: Json, b: Json;
   try {
@@ -198,9 +199,71 @@ export function mergeJson(base: string | null, local: string, remote: string): s
   } catch {
     return null;
   }
+  const indent = /^[{[]\r?\n(\s+)/.exec(local)?.[1] ?? /^[{[]\r?\n(\s+)/.exec(remote)?.[1];
+  if (Array.isArray(a) && Array.isArray(b)) {
+    const list = mergeLists(Array.isArray(o) ? o : undefined, a, b, true);
+    return list && JSON.stringify(list, null, indent);
+  }
   if (!isObject(a) || !isObject(b)) return null;
-  const indent = /^\{\r?\n(\s+)/.exec(local)?.[1] ?? /^\{\r?\n(\s+)/.exec(remote)?.[1];
   return JSON.stringify(mergeJsonObjects(isObject(o) ? o : undefined, a, b), null, indent);
+}
+
+// What makes an entry of a list the same entry after it was edited: an id, or
+// for a bookmark (or a group of them) the time it was made. Else its content.
+function entryKey(v: Json): string {
+  if (isObject(v)) {
+    for (const key of ["id", "ctime"]) {
+      const id = v[key];
+      if (typeof id === "string" || typeof id === "number") return `${key}:${JSON.stringify([v.type ?? null, id])}`;
+    }
+  }
+  return JSON.stringify(v);
+}
+
+function keyed(list: Json[], keyOf: (v: Json) => string): Map<string, Json> | null {
+  const out = new Map(list.map((v) => [keyOf(v), v]));
+  return out.size === list.length ? out : null; // the same entry twice: not a set
+}
+
+// Two versions of a list, entry by entry: what either side added stays, what
+// either side removed goes (unless the other edited it since), and an entry
+// both have merges like any nested value. In the remote's order, with this
+// device's additions at the end. Null when the array isn't a list of things
+// but a value written as one, which mixing would break: numbers (a colour, a
+// position), repeated entries, or, unless `isList` says otherwise, arrays that
+// kept their length ("sort by", "ascending").
+function mergeLists(base: Json[] | undefined, local: Json[], remote: Json[], isList = false): Json[] | null {
+  const all = [...(base ?? []), ...local, ...remote];
+  if (!all.every((v) => typeof v === "string" || isObject(v))) return null;
+  for (const keyOf of [entryKey, (v: Json) => JSON.stringify(v)]) {
+    const o = keyed(base ?? [], keyOf), a = keyed(local, keyOf), b = keyed(remote, keyOf);
+    if (!o || !a || !b) continue;
+    const identified = all.length > 0 && all.every((v) => keyOf(v) !== JSON.stringify(v));
+    if (!isList && !identified && local.length === remote.length && (!base || base.length === local.length)) return null;
+    const out: Json[] = [];
+    for (const key of new Set([...b.keys(), ...a.keys()])) {
+      const value = mergeValue(o.get(key), a.get(key), b.get(key));
+      if (value !== undefined) out.push(value);
+    }
+    return out;
+  }
+  return null;
+}
+
+// One key of an object, or one entry of a list; undefined where there is none.
+function mergeValue(o: Json | undefined, a: Json | undefined, b: Json | undefined): Json | undefined {
+  if (a === undefined || b === undefined) {
+    // Missing on one side: deleted there (drop it) unless the other side
+    // changed it since.
+    const left = a ?? b;
+    return o !== undefined && sameJson(left, o) ? undefined : left;
+  }
+  if (sameJson(a, b)) return b;
+  if (isObject(a) && isObject(b)) return mergeJsonObjects(isObject(o) ? o : undefined, a, b);
+  if (o !== undefined && sameJson(b, o)) return a; // only local changed it
+  if (o !== undefined && sameJson(a, o)) return b; // only the remote did
+  if (Array.isArray(a) && Array.isArray(b)) return mergeLists(Array.isArray(o) ? o : undefined, a, b) ?? b;
+  return b;
 }
 
 function mergeJsonObjects(
@@ -212,20 +275,7 @@ function mergeJsonObjects(
   // Remote's key order first: when nothing local changed the result is
   // byte-for-byte the remote file.
   for (const key of new Set([...Object.keys(b), ...Object.keys(a)])) {
-    const inA = key in a, inB = key in b;
-    const ov = o?.[key], av = a[key], bv = b[key];
-    let value: Json | undefined;
-    if (inA && inB) {
-      if (sameJson(av, bv)) value = bv;
-      else if (isObject(av) && isObject(bv)) value = mergeJsonObjects(isObject(ov) ? ov : undefined, av, bv);
-      else if (o && key in o && sameJson(bv, ov)) value = av; // only local changed it
-      else value = bv;
-    } else if (inA) {
-      // Missing remotely: deleted there (drop it) unless local changed it since.
-      value = o && key in o && sameJson(av, ov) ? undefined : av;
-    } else {
-      value = o && key in o && sameJson(bv, ov) ? undefined : bv;
-    }
+    const value = mergeValue(o?.[key], a[key], b[key]);
     if (value !== undefined) out[key] = value;
   }
   return out;

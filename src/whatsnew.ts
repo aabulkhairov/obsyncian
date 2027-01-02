@@ -18,6 +18,39 @@ export function notesText(entry: ReleaseNote): string {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.74",
+    notes: [
+      "### 🔖 Settings lists are put together",
+      "Bookmarks added on two devices at the same time all stay now, and so do plugins turned on. Before, one device's list replaced the other's.",
+      "",
+      "### 🎬 Files up to 250 MB on Plus",
+      "Files between 200 and 250 MB were skipped without a word. They sync now, and anything larger is listed in the sidebar with the reason.",
+    ].join("\n"),
+    translations: {
+      ru: [
+        "### 🔖 Списки в настройках складываются",
+        "Закладки, добавленные на двух устройствах одновременно, теперь остаются все, и включённые плагины тоже. Раньше список одного устройства заменял список другого.",
+        "",
+        "### 🎬 Файлы до 250 МБ на Plus",
+        "Файлы от 200 до 250 МБ молча пропускались. Теперь они синхронизируются, а те, что больше, видны в боковой панели вместе с причиной.",
+      ].join("\n"),
+      de: [
+        "### 🔖 Listen in den Einstellungen werden zusammengeführt",
+        "Lesezeichen, die gleichzeitig auf zwei Geräten hinzukommen, bleiben jetzt alle erhalten, eingeschaltete Plugins ebenso. Bisher ersetzte die Liste des einen Geräts die des anderen.",
+        "",
+        "### 🎬 Dateien bis 250 MB mit Plus",
+        "Dateien zwischen 200 und 250 MB wurden stillschweigend übersprungen. Jetzt werden sie synchronisiert, und größere stehen mit dem Grund in der Seitenleiste.",
+      ].join("\n"),
+      fr: [
+        "### 🔖 Les listes des réglages sont réunies",
+        "Les signets ajoutés en même temps sur deux appareils sont désormais tous conservés, tout comme les plugins activés. Avant, la liste d'un appareil remplaçait celle de l'autre.",
+        "",
+        "### 🎬 Fichiers jusqu'à 250 Mo avec Plus",
+        "Les fichiers de 200 à 250 Mo étaient ignorés sans rien dire. Ils sont maintenant synchronisés, et les plus gros apparaissent dans le panneau latéral avec la raison.",
+      ].join("\n"),
+    },
+  },
+  {
     version: "1.0.73",
     notes: [
       "### 📁 Folders sync too, even empty ones",

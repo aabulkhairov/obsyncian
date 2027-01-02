@@ -12,7 +12,7 @@ export const fr: Record<AnyKey, string> = {
   "Name or path Windows can't hold": "Nom ou chemin refusé par Windows",
   "The path is very long, a name ends in a dot or space, or it is a reserved name (CON, NUL, COM1…). Rename it on the device where it lives.": "Le chemin est très long, un nom se termine par un point ou une espace, ou c'est un nom réservé (CON, NUL, COM1…). Renommez le fichier sur l'appareil où il se trouve.",
   "Over your plan's file size limit": "Dépasse la taille de fichier permise par votre forfait",
-  "These files are larger than your plan allows per file, so they stay on this device. A larger plan raises the limit.": "Ces fichiers dépassent la taille permise par votre forfait, ils restent donc sur cet appareil. Un forfait supérieur relève la limite.",
+  "These files are larger than your plan allows per file, so they stay on this device. A larger plan raises the limit, up to 250 MB per file.": "Ces fichiers dépassent la taille permise par votre forfait, ils restent donc sur cet appareil. Un forfait supérieur relève la limite, jusqu'à 250 Mo par fichier.",
   "Name Obsidian won't create": "Nom qu'Obsidian ne peut pas créer",
   "The name has a character Obsidian forbids (\\ : * ? \" < > |). Rename it on the device where it lives.": "Le nom contient un caractère interdit par Obsidian (\\ : * ? \" < > |). Renommez le fichier sur l'appareil où il se trouve.",
   "Name Windows can't hold": "Nom refusé par Windows",

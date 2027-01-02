@@ -396,6 +396,29 @@ describe("config sync (.obsidian folder)", () => {
     expect(b.vault.read("Note.md")).toBe("hi");
   });
 
+  it("plugins turned on and bookmarks added on two devices at once all survive, without a conflict copy", async () => {
+    const { a, b } = setup();
+    a.flags.syncConfig = b.flags.syncConfig = true;
+    const plugins = ".obsidian/community-plugins.json", bookmarks = ".obsidian/bookmarks.json";
+    const marks = (...paths: string[]) => JSON.stringify({ items: paths.map((path, i) => ({ type: "file", ctime: path.length * 100 + i, path })) });
+    a.config.put(plugins, '["x"]');
+    a.config.put(bookmarks, marks("a"));
+    for (const d of [a, b]) await d.engine.sync();
+
+    a.config.put(plugins, '["x","fromA"]');
+    b.config.put(plugins, '["x","fromB"]');
+    a.config.put(bookmarks, marks("a", "on A"));
+    b.config.put(bookmarks, marks("a", "on B!"));
+    for (const d of [a, b, a, b]) expect((await d.engine.sync())?.conflicts).toBe(0);
+
+    for (const d of [a, b]) {
+      expect((JSON.parse(d.config.readText(plugins)!) as string[]).sort()).toEqual(["fromA", "fromB", "x"]);
+      const { items } = JSON.parse(d.config.readText(bookmarks)!) as { items: { path: string }[] };
+      expect(items.map((i) => i.path).sort()).toEqual(["a", "on A", "on B!"]);
+      expect([...d.config.map.keys()].sort()).toEqual([bookmarks, plugins]);
+    }
+  });
+
   it("with the toggle off, ignores config in both directions but still syncs notes", async () => {
     const { a, b } = setup();
     a.flags.syncConfig = true; // A publishes config

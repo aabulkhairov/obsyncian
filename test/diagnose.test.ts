@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FakeApi } from "./fake-api";
+import { MAX_FILE_SIZE } from "../src/sync";
 import { makeClient } from "./helpers";
 import { classify, pathTraits, problemReport, summarize } from "../src/diagnose";
 
@@ -61,5 +62,28 @@ describe("what stays unsynced", () => {
     await a.engine.sync();
     await a.engine.sync();
     expect(a.engine.problems().map((p) => [p.code, p.path])).toEqual([["too_large", "Big.md"]]);
+  });
+
+  it("lists a file no plan allows without reading it, and lets go once it shrinks", async () => {
+    const server = new FakeApi();
+    const a = makeClient(server);
+    const stored = () => a.vault.getFiles().find((f) => f.path === "Film.mov")!;
+    a.vault.write("Film.mov", "x");
+    const read = a.vault.readBinary.bind(a.vault);
+    const list = a.vault.getFiles.bind(a.vault);
+    let size = MAX_FILE_SIZE + 1;
+    const reads: string[] = [];
+    a.vault.readBinary = async (f) => { reads.push(f.path); return read(f); };
+    a.vault.getFiles = () => list().map((f) => Object.assign(f, { stat: { ...f.stat, size } }));
+    expect(stored().stat.size).toBe(size);
+
+    const report = await a.engine.sync();
+    expect(report?.errors).toEqual([]);
+    expect(reads).toEqual([]);
+    expect(a.engine.problems().map((p) => [p.code, p.path])).toEqual([["too_large", "Film.mov"]]);
+
+    size = MAX_FILE_SIZE; // as large as the largest plan allows
+    expect((await a.engine.sync())?.pushed).toBe(1);
+    expect(a.engine.problems()).toEqual([]);
   });
 });

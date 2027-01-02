@@ -277,7 +277,10 @@ function isBundledCodePath(path: string): boolean {
   return path.includes("/plugins/") || path.includes("/themes/");
 }
 
-const MAX_FILE_SIZE = 200 * 1024 * 1024;
+// The largest file any plan allows (Plus). Anything bigger would be refused by
+// the server anyway, so it is listed as too large without being read: on a
+// phone, reading it into memory alone can crash the app.
+export const MAX_FILE_SIZE = 250 * 1024 * 1024;
 // A single oversized file: skip just it and keep syncing the rest. It'll
 // keep failing every cycle until the file itself changes or the owner's plan
 // does, so don't re-attempt it in between (that'd be pure waste and, left
@@ -2011,9 +2014,16 @@ export class SyncEngine {
     indexed: [string, IndexEntry] | undefined,
     read: () => Promise<ArrayBuffer>
   ): Promise<PushJob | null> {
-    if (size > MAX_FILE_SIZE) return null;
     const block = this.blocked.get(path);
-    if (block && block.size === size && block.mtime === mtime && Date.now() < (block.nextAt ?? Infinity)) return null;
+    if (block && block.size === size && block.mtime === mtime) {
+      if (Date.now() < (block.nextAt ?? Infinity)) return null;
+    } else if (block) {
+      this.blocked.delete(path); // it was about the file as it used to be
+    }
+    if (size > MAX_FILE_SIZE) {
+      this.blocked.set(path, { size, mtime, code: "file_too_large" });
+      return null;
+    }
     const [fileId, entry] = indexed ?? [crypto.randomUUID(), undefined];
     if (entry && entry.serverPath === undefined && entry.mtime === mtime && entry.size === size) return null;
 

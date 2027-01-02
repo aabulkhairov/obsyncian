@@ -11,7 +11,7 @@ export const ru = {
   "Name or path Windows can't hold": "Имя или путь, недопустимые в Windows",
   "The path is very long, a name ends in a dot or space, or it is a reserved name (CON, NUL, COM1…). Rename it on the device where it lives.": "Путь слишком длинный, имя заканчивается точкой или пробелом либо зарезервировано системой (CON, NUL, COM1…). Переименуйте файл на том устройстве, где он хранится.",
   "Over your plan's file size limit": "Больше допустимого размера файла на вашем тарифе",
-  "These files are larger than your plan allows per file, so they stay on this device. A larger plan raises the limit.": "Эти файлы больше, чем разрешает ваш тариф, поэтому они остаются только на этом устройстве. На тарифе побольше лимит выше.",
+  "These files are larger than your plan allows per file, so they stay on this device. A larger plan raises the limit, up to 250 MB per file.": "Эти файлы больше, чем разрешает ваш тариф, поэтому они остаются только на этом устройстве. На тарифе побольше лимит выше, но не больше 250 МБ на файл.",
   "Name Obsidian won't create": "Имя, которое Obsidian не может создать",
   "The name has a character Obsidian forbids (\\ : * ? \" < > |). Rename it on the device where it lives.": "В имени есть символ, запрещённый в Obsidian (\\ : * ? \" < > |). Переименуйте файл на том устройстве, где он хранится.",
   "Name Windows can't hold": "Имя, недопустимое в Windows",
