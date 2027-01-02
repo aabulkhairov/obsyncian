@@ -36,18 +36,18 @@ Prices as of December 2026; the current ones are on the [pricing page](https://o
 
 🛟 **Your notes can't be silently lost.** Every change is version-checked on the server, so two devices can never overwrite each other. If you edit the same note in two places, edits that don't overlap are merged into one note; when they touch the very same words you get *both* versions — one saved next to the original as `Name (conflict 2026-07-04 1130).md`. Deletes are tombstones rather than instant erasure, and replaced file versions are kept on the server for 30 days: **Show earlier versions of this file** and **Open deleted files** in the command palette bring them back.
 
-⚡️ **Zero setup.** Install → get a login code from our Telegram bot → set a passphrase → done. No VPS, no SSH keys, no CouchDB, no cloud-storage accounts to wire up.
+⚡️ **Zero setup.** Install → get a login code by email → set a passphrase → done. No VPS, no SSH keys, no CouchDB, no cloud-storage accounts to wire up.
 
 📱 **Desktop and mobile.** Windows, macOS, Linux, iOS, Android. Syncs while the app is open (mobile operating systems don't allow background sync for any plugin).
 
-👥 **Share a vault** (paid plans): invite someone right from the Telegram bot — they accept with one tap and the vault appears in their plugin as "@you — Vault name". Revoke access just as easily.
+👥 **Share a vault** (paid plans): invite someone by email from your account on obsyncian.com, or from the Telegram bot — they accept and the vault appears in their plugin as "@you — Vault name". Revoke access just as easily.
 
 💳 **Payment that works where you live.** Pay by card on obsyncian.com, monthly or yearly, or in USDT and other cryptocurrencies through Telegram's Crypto Bot, for 6 months or a year.
 
 ## Getting started
 
 1. Install and enable the plugin, then open **Settings → Syncian**.
-2. Log in with Telegram: press **Continue with Telegram**, open the bot, and enter the code it sends you. (Email codes work too.)
+2. Log in: type your email, press **Email me a code**, and enter the six digits. (The Telegram tab works too: our bot sends the code.)
 3. Set an encryption passphrase (strongly recommended — this is what makes your data unreadable to us).
 4. Create a synced vault, or link an existing one from another device. Already syncing somewhere? **Settings → Syncian → Connect another device** there shows a QR code that takes care of steps 2 and 4.
 
