@@ -1,9 +1,11 @@
 # Syncian — by Obsyncian
 
+<p>
 <picture>
   <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/aabulkhairov/obsyncian/main/images/hero-phone.png">
   <img src="https://raw.githubusercontent.com/aabulkhairov/obsyncian/main/images/hero.png" width="100%" alt="Obsyncian: your vault, the same on every device. A note written on a laptop shows up on a phone.">
 </picture>
+</p>
 
 **Syncian is a paid, managed sync service for your vault: one always-on encrypted copy that every device syncs against.** You install the plugin, enter a login code and set a passphrase. There is no storage bucket, server or Git repository to set up, and you don't need a Dropbox, S3 or WebDAV account.
 
@@ -15,10 +17,12 @@ Works on Windows, macOS, Linux, iOS and Android, in English, Russian, German and
 
 ## Your notes stay yours
 
+<p>
 <picture>
   <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/aabulkhairov/obsyncian/main/images/encryption-phone.png">
   <img src="https://raw.githubusercontent.com/aabulkhairov/obsyncian/main/images/encryption.png" width="100%" alt="A note is readable on your laptop and phone. Our server only holds a scrambled name and scrambled data.">
 </picture>
+</p>
 
 Set an encryption passphrase when linking your vault (strongly recommended). File contents **and file names** are then encrypted on your device with AES-256-GCM and a PBKDF2-derived key (600k iterations) before anything is uploaded. Our servers and storage only see ciphertext and random IDs. Without a passphrase, sync works but data is stored unencrypted.
 
@@ -26,19 +30,23 @@ Set an encryption passphrase when linking your vault (strongly recommended). Fil
 
 ## Two devices never overwrite each other
 
+<p>
 <picture>
   <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/aabulkhairov/obsyncian/main/images/merge-phone.png">
   <img src="https://raw.githubusercontent.com/aabulkhairov/obsyncian/main/images/merge.png" width="100%" alt="Edits made to different lines on a laptop and a phone are merged into one note. If the same words changed, a conflict copy is saved next to the original.">
 </picture>
+</p>
 
 Every change is version-checked on the server. Edits that don't overlap are merged into one note. When two devices touch the very same words, you get both versions, one saved next to the original as `Name (conflict 2026-07-04 1130).md`.
 
 ## Getting started
 
+<p>
 <picture>
   <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/aabulkhairov/obsyncian/main/images/setup-phone.png">
   <img src="https://raw.githubusercontent.com/aabulkhairov/obsyncian/main/images/setup.png" width="100%" alt="Three steps: log in with an email code, set a passphrase, create a vault.">
 </picture>
+</p>
 
 1. Install and enable the plugin, then open **Settings → Syncian**.
 2. Log in: type your email, press **Email me a code**, and enter the six digits. (The Telegram tab works too: our bot sends the code.)
@@ -49,10 +57,12 @@ Sync runs automatically on file changes and on an interval. Commands: **Sync now
 
 ## Version history and shared vaults
 
+<p>
 <picture>
   <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/aabulkhairov/obsyncian/main/images/history-sharing-phone.png">
   <img src="https://raw.githubusercontent.com/aabulkhairov/obsyncian/main/images/history-sharing.png" width="100%" alt="A list of earlier versions of a note with Restore buttons, and a shared vault with three people.">
 </picture>
+</p>
 
 **Version history.** Earlier versions and deleted files are kept for 30 days. Run **Show earlier versions of this file** or **Open deleted files** from the command palette; they are decrypted on your device.
 
@@ -60,10 +70,12 @@ Sync runs automatically on file changes and on an interval. Commands: **Sync now
 
 ## Publish notes as a website
 
+<p>
 <picture>
   <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/aabulkhairov/obsyncian/main/images/publish-phone.png">
   <img src="https://raw.githubusercontent.com/aabulkhairov/obsyncian/main/images/publish.png" width="100%" alt="Notes ticked in Obsidian become a website at obsyncian.com/p/garden.">
 </picture>
+</p>
 
 Run **Open Publish**, create a site and tick the notes you want on it. They get an address at `obsyncian.com/p/<name>`. Published notes leave end-to-end encryption: a readable copy is stored on our servers so visitors can see it. Everything else stays as it was. On Standard and Plus a site can be private, for readers you approve.
 
