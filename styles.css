@@ -415,3 +415,74 @@
   font-size: var(--font-ui-small);
   margin-bottom: var(--size-4-2);
 }
+
+/* ---- Earlier versions and deleted files ------------------------------ */
+
+.modal.obsync-versions {
+  width: min(900px, 95vw);
+}
+
+.obsync-versions-columns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--size-4-4);
+}
+
+.obsync-versions-list {
+  flex: 1 1 15em;
+  max-height: 55vh;
+  overflow-y: auto;
+}
+
+.obsync-versions-row {
+  display: block;
+  width: 100%;
+  height: auto;
+  padding: var(--size-4-2);
+  background: none;
+  box-shadow: none;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.obsync-versions-row.is-chosen {
+  background: var(--background-modifier-active-hover);
+}
+
+.obsync-versions-preview {
+  flex: 2 1 20em;
+  min-width: 0;
+}
+
+.obsync-versions-text {
+  max-height: 48vh;
+  overflow: auto;
+  margin-top: var(--size-4-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--font-ui-small);
+  user-select: text;
+}
+
+/* On a phone the two are stacked: leave room for the text. */
+.is-phone .obsync-versions-list {
+  max-height: 28vh;
+}
+
+/* ---- Connecting another device --------------------------------------- */
+
+/* Dark on white in every theme: cameras need it that way round. */
+.obsync-qr {
+  width: min(260px, 100%);
+  margin: var(--size-4-4) auto;
+  background: #fff;
+  border-radius: var(--radius-m);
+}
+
+.obsync-qr svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  fill: #000;
+}

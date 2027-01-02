@@ -26,6 +26,12 @@ export async function sha256Hex(data: ArrayBuffer): Promise<string> {
 
 // "Notes/Idea.md" -> "Notes/Idea (conflict 2026-07-02 1130).md"
 export function conflictPath(path: string, now: Date = new Date()): string {
+  return stampedPath(path, "conflict", now);
+}
+
+// "note.md" -> "note (conflict 2027-01-02 1420).md", and " 2" before the
+// bracket closes for a second one of the same minute.
+export function stampedPath(path: string, word: string, now: Date, nth = 1): string {
   const stamp =
     `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ` +
     `${pad(now.getHours())}${pad(now.getMinutes())}`;
@@ -37,7 +43,7 @@ export function conflictPath(path: string, now: Date = new Date()): string {
   const ext = dot > 0 ? name.slice(dot) : "";
   // Storage takes names of up to 255 bytes: 127 Cyrillic letters, and the
   // stamp needs 27 of them.
-  const suffix = ` (conflict ${stamp})${ext}`;
+  const suffix = ` (${word} ${stamp}${nth > 1 ? ` ${nth}` : ""})${ext}`;
   const room = 255 - new TextEncoder().encode(suffix).length;
   let kept = base;
   while (kept && new TextEncoder().encode(kept).length > room) kept = [...kept].slice(0, -1).join("");

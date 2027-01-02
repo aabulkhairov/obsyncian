@@ -1,8 +1,13 @@
 import { diff3Merge, diffComm } from "node-diff3";
 
-// Only formats where a line-based merge is meaningful. Notably NOT .canvas:
-// it's JSON, and a line merge can produce syntactically broken output.
-export const MERGEABLE_EXTENSIONS = new Set(["md", "txt"]);
+// What two devices' edits can be put together in. Text merges line by line; a
+// .canvas is JSON, which that would break, so it merges card by card
+// (mergeCanvas).
+export const MERGEABLE_EXTENSIONS = new Set(["md", "txt", "canvas"]);
+
+export function isCanvasPath(path: string): boolean {
+  return path.toLowerCase().endsWith(".canvas");
+}
 
 export function isMergeablePath(path: string): boolean {
   const dot = path.lastIndexOf(".");
@@ -279,4 +284,96 @@ function mergeJsonObjects(
     if (value !== undefined) out[key] = value;
   }
   return out;
+}
+
+type JsonObject = { [key: string]: Json };
+type Canvas = { rest: JsonObject; nodes: Map<string, JsonObject>; edges: Map<string, JsonObject> };
+
+function parseCanvas(text: string): Canvas | null {
+  let data: Json;
+  try { data = text.trim() === "" ? {} : (JSON.parse(text) as Json); } catch { return null; }
+  if (!isObject(data)) return null;
+  const { nodes = [], edges = [], ...rest } = data;
+  const byId = (list: Json): Map<string, JsonObject> | null => {
+    if (!Array.isArray(list)) return null;
+    const out = new Map<string, JsonObject>();
+    for (const item of list) {
+      if (!isObject(item) || typeof item.id !== "string" || out.has(item.id)) return null;
+      out.set(item.id, item);
+    }
+    return out;
+  };
+  const n = byId(nodes), e = byId(edges);
+  return n && e && { rest, nodes: n, edges: e };
+}
+
+// Where a card is and how it looks: when both devices changed it, one of the
+// two is as good as the other, and nothing written is lost.
+const CANVAS_LOOKS = new Set(["x", "y", "width", "height", "color", "fromSide", "toSide", "fromEnd", "toEnd", "background", "backgroundStyle"]);
+
+// Three-way merge of a canvas, card by card and arrow by arrow: what either
+// device added stays, what one removed goes unless the other changed it since,
+// and a card both changed merges field by field, its text like a note's. Null
+// when it can't be done without losing something (both sides changed a card's
+// label, file or link), and the caller then keeps both files. Without a base,
+// only for two versions of one board, and only if no card says different things.
+export function mergeCanvas(base: string | null, local: string, remote: string): { text: string; conflict: boolean } | null {
+  const o = base === null ? null : parseCanvas(base);
+  const a = parseCanvas(local), b = parseCanvas(remote);
+  if (!a || !b) return null;
+  if (!o && a.nodes.size && b.nodes.size) {
+    const shared = [...a.nodes.keys()].filter((id) => b.nodes.has(id)).length;
+    if (shared < UNION_MIN_SIMILARITY * Math.min(a.nodes.size, b.nodes.size)) return null;
+  }
+
+  let conflict = false;
+  let impossible = false;
+  const mergeItem = (was: JsonObject | undefined, mine: JsonObject, theirs: JsonObject): JsonObject => {
+    const out: JsonObject = {};
+    for (const key of new Set([...Object.keys(theirs), ...Object.keys(mine)])) {
+      const [v, x, y] = [was?.[key], mine[key], theirs[key]];
+      let value = mergeValue(v, x, y);
+      const bothChanged = !sameJson(x, y) && !sameJson(x, v) && !sameJson(y, v);
+      if (bothChanged && !CANVAS_LOOKS.has(key)) {
+        if (key === "text" && typeof v === "string" && typeof x === "string" && typeof y === "string") {
+          const text = merge3Markers(v, x, y);
+          value = text.text;
+          conflict ||= text.conflict;
+        } else {
+          impossible = true;
+        }
+      }
+      if (value !== undefined) out[key] = value;
+    }
+    return out;
+  };
+  const mergeItems = (was: Map<string, JsonObject> | undefined, mine: Map<string, JsonObject>, theirs: Map<string, JsonObject>) => {
+    const out: JsonObject[] = [];
+    // The remote's order, which is also what lies on top of what.
+    for (const id of new Set([...theirs.keys(), ...mine.keys()])) {
+      const [v, x, y] = [was?.get(id), mine.get(id), theirs.get(id)];
+      const item = x && y ? mergeItem(v, x, y) : (mergeValue(v, x, y) as JsonObject | undefined);
+      if (item) out.push(item);
+    }
+    return out;
+  };
+
+  const nodes = mergeItems(o?.nodes, a.nodes, b.nodes);
+  const there = new Set(nodes.map((n) => n.id));
+  // An arrow to a card the other device removed has nothing to point at.
+  const edges = mergeItems(o?.edges, a.edges, b.edges).filter((e) => there.has(e.fromNode) && there.has(e.toNode));
+  if (impossible) return null;
+  const rest = mergeJsonObjects(o?.rest, a.rest, b.rest);
+  const same = (c: Canvas) => sameJson([...c.nodes.values()], nodes) && sameJson([...c.edges.values()], edges) && sameJson(c.rest, rest);
+  // Byte for byte one of the two where nothing is different, so it isn't
+  // uploaded once more.
+  const text = same(b) ? remote : same(a) ? local : writeCanvas(nodes, edges, rest);
+  return { text, conflict };
+}
+
+// The way Obsidian writes one: tabs, and a line per card.
+function writeCanvas(nodes: JsonObject[], edges: JsonObject[], rest: JsonObject): string {
+  const list = (items: JsonObject[]) => (items.length ? `[\n${items.map((i) => `\t\t${JSON.stringify(i)}`).join(",\n")}\n\t]` : "[]");
+  const fields = [["nodes", list(nodes)], ["edges", list(edges)], ...Object.entries(rest).map(([k, v]) => [k, JSON.stringify(v)])];
+  return `{\n${fields.map(([k, v]) => `\t${JSON.stringify(k)}:${v}`).join(",\n")}\n}`;
 }

@@ -98,6 +98,8 @@ const KNOWN_ERRORS = [
   "this vault is already being encrypted from another device.",
   "sync needs an active plan first.",
   "The server didn't confirm the publication.",
+  "The file arrived damaged on the way. Try again.",
+  "This code has expired or was already used. Make a new one on your other device.",
 ] as const satisfies readonly Key[];
 
 export function errorText(e: unknown): string {

@@ -62,11 +62,11 @@ describe("merge3Markers", () => {
 });
 
 describe("isMergeablePath", () => {
-  it("accepts md/txt case-insensitively, rejects everything else", () => {
+  it("accepts md, txt and canvas case-insensitively, rejects everything else", () => {
     expect(isMergeablePath("Notes/Idea.md")).toBe(true);
     expect(isMergeablePath("Notes/IDEA.MD")).toBe(true);
     expect(isMergeablePath("todo.txt")).toBe(true);
-    expect(isMergeablePath("Board.canvas")).toBe(false);
+    expect(isMergeablePath("Board.canvas")).toBe(true);
     expect(isMergeablePath("Image.png")).toBe(false);
     expect(isMergeablePath("no-extension")).toBe(false);
   });
