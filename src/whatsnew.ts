@@ -18,6 +18,27 @@ export function notesText(entry: ReleaseNote): string {
 // benefit-oriented; this is what pops up after an update.
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.0.76",
+    notes: [
+      "### 🧹 Moves no longer get stuck",
+      "A file left on the disk that Obsidian didn't show could block a note from being moved or downloaded, and “Destination file already exists!” came back on every sync. Syncian now sorts it out: an identical copy is removed, and a different file is kept next to the note with “conflict” in its name.",
+    ].join("\n"),
+    translations: {
+      ru: [
+        "### 🧹 Переносы больше не застревают",
+        "Если на диске лежал файл, который Obsidian не показывал, заметка не могла переместиться или скачаться на его место, и ошибка «Destination file already exists!» повторялась при каждой синхронизации. Теперь Syncian разбирается сам: одинаковую копию убирает, а отличающийся файл сохраняет рядом, с пометкой conflict в имени.",
+      ].join("\n"),
+      de: [
+        "### 🧹 Verschieben bleibt nicht mehr hängen",
+        "Lag auf der Festplatte eine Datei, die Obsidian nicht anzeigte, konnte eine Notiz nicht an ihre Stelle verschoben oder geladen werden, und „Destination file already exists!“ kam bei jeder Synchronisierung wieder. Syncian löst das jetzt selbst: Eine gleiche Kopie wird entfernt, eine abweichende Datei bleibt daneben erhalten, mit „conflict“ im Namen.",
+      ].join("\n"),
+      fr: [
+        "### 🧹 Les déplacements ne restent plus bloqués",
+        "Un fichier présent sur le disque mais invisible dans Obsidian pouvait empêcher une note d'être déplacée ou téléchargée à sa place, et « Destination file already exists! » revenait à chaque synchronisation. Syncian règle maintenant cela tout seul : une copie identique est supprimée, et un fichier différent est conservé à côté, avec « conflict » dans son nom.",
+      ].join("\n"),
+    },
+  },
+  {
     version: "1.0.75",
     notes: [
       "### 🧩 Canvases from Claude, on your site",

@@ -109,6 +109,7 @@ export class FakeVault {
   folders = new Set<string>();
   // On disk but not in Obsidian's index (getFiles doesn't list them).
   unindexed = new Set<string>();
+  unindexedText = new Map<string, string>(); // what such a file holds
   // Real Obsidian: the vault API neither sees nor overwrites files in a hidden
   // (dot) folder; creating one that is already on disk fails like this.
   hiddenFilesRefuse = false;
@@ -121,6 +122,26 @@ export class FakeVault {
   createFoldsCase = false;
   adapter = {
     exists: async (path: string) => this.onDisk(path),
+    stat: async (path: string) => {
+      if (this.files.has(path) || this.unindexed.has(path)) return { type: "file", mtime: 1, ctime: 1, size: 1 };
+      return this.onDisk(path) ? { type: "folder", mtime: 1, ctime: 1, size: 0 } : null;
+    },
+    readBinary: async (path: string) => {
+      if (!this.unindexed.has(path)) throw new Error(`ENOENT: ${path}`);
+      return new TextEncoder().encode(this.unindexedText.get(path) ?? "").buffer as ArrayBuffer;
+    },
+    remove: async (path: string) => {
+      if (!this.unindexed.delete(path)) throw new Error(`ENOENT: ${path}`);
+      this.unindexedText.delete(path);
+    },
+    // Obsidian notices a file that gets a new name, and lists it from then on.
+    rename: async (path: string, to: string) => {
+      if (!this.unindexed.has(path)) throw new Error(`ENOENT: ${path}`);
+      if (this.onDisk(to)) throw new Error("Destination file already exists!");
+      this.write(to, this.unindexedText.get(path) ?? "");
+      this.unindexed.delete(path);
+      this.unindexedText.delete(path);
+    },
     list: async (path: string) => {
       const inside = (p: string) => p.startsWith(path + "/");
       return {
@@ -164,6 +185,7 @@ export class FakeVault {
 
   async createBinary(path: string, data: ArrayBuffer): Promise<TFile> {
     if (this.files.has(path)) throw new Error(`createBinary: ${path} already exists`);
+    if (this.unindexed.has(path)) throw new Error("File already exists.");
     if (this.hiddenFilesRefuse && path.split("/").some((s) => s.startsWith("."))) throw new Error("File already exists.");
     if (this.caseInsensitive && this.onDisk(path)) throw new Error("File already exists.");
     if (this.createFoldsCase && this.getAllLoadedFiles().some((f) => f.path.toLowerCase() === path.toLowerCase())) {
@@ -200,7 +222,7 @@ export class FakeVault {
     if (this.caseInsensitive && from !== to && from.toLowerCase() === to.toLowerCase()) {
       throw new Error(`rename: ${file.path} -> ${newPath} doesn't change the folder's name on disk`);
     }
-    if (this.files.has(newPath)) throw new Error("Destination file already exists!");
+    if (this.files.has(newPath) || this.unindexed.has(newPath)) throw new Error("Destination file already exists!");
     this._rename(file.path, newPath);
   }
 
