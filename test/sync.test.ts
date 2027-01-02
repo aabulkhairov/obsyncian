@@ -396,6 +396,29 @@ describe("config sync (.obsidian folder)", () => {
     expect(b.vault.read("Note.md")).toBe("hi");
   });
 
+  it("plugins turned on and bookmarks added on two devices at once all survive, without a conflict copy", async () => {
+    const { a, b } = setup();
+    a.flags.syncConfig = b.flags.syncConfig = true;
+    const plugins = ".obsidian/community-plugins.json", bookmarks = ".obsidian/bookmarks.json";
+    const marks = (...paths: string[]) => JSON.stringify({ items: paths.map((path, i) => ({ type: "file", ctime: path.length * 100 + i, path })) });
+    a.config.put(plugins, '["x"]');
+    a.config.put(bookmarks, marks("a"));
+    for (const d of [a, b]) await d.engine.sync();
+
+    a.config.put(plugins, '["x","fromA"]');
+    b.config.put(plugins, '["x","fromB"]');
+    a.config.put(bookmarks, marks("a", "on A"));
+    b.config.put(bookmarks, marks("a", "on B!"));
+    for (const d of [a, b, a, b]) expect((await d.engine.sync())?.conflicts).toBe(0);
+
+    for (const d of [a, b]) {
+      expect((JSON.parse(d.config.readText(plugins)!) as string[]).sort()).toEqual(["fromA", "fromB", "x"]);
+      const { items } = JSON.parse(d.config.readText(bookmarks)!) as { items: { path: string }[] };
+      expect(items.map((i) => i.path).sort()).toEqual(["a", "on A", "on B!"]);
+      expect([...d.config.map.keys()].sort()).toEqual([bookmarks, plugins]);
+    }
+  });
+
   it("with the toggle off, ignores config in both directions but still syncs notes", async () => {
     const { a, b } = setup();
     a.flags.syncConfig = true; // A publishes config
@@ -2001,6 +2024,76 @@ describe("a lost connection", () => {
     const report = await b.engine.sync();
     expect(report?.errors.length).toBe(1);
     expect(report?.interrupted).toBe(0);
+  });
+});
+
+// Seen in production as "Blob download failed: HTTP 403": a Mac slept for 25
+// minutes between getting its download links and using them.
+describe("a transfer link that expired before it was used", () => {
+  // Refuses the first `times` transfers the way storage refuses an old link.
+  const expire = (server: FakeApi, method: "getBlob" | "putBlob", times: number) => {
+    const code = method === "getBlob" ? "blob_get_failed" : "blob_put_failed";
+    const real = (server[method] as (...args: unknown[]) => Promise<unknown>).bind(server);
+    let left = times;
+    Object.assign(server, {
+      [method]: async (...args: unknown[]) => {
+        if (left-- > 0) throw new ApiError(403, code, "HTTP 403");
+        return real(...args);
+      },
+    });
+  };
+
+  it("download: gets a new link and finishes in the same sync", async () => {
+    const { server, a, b } = setup();
+    a.vault.write("n.md", "x");
+    await a.engine.sync();
+    expire(server, "getBlob", 1);
+    const report = await b.engine.sync();
+    expect([report?.errors, report?.interrupted, report?.pulled]).toEqual([[], 0, 1]);
+    expect(b.vault.read("n.md")).toBe("x");
+  });
+
+  it("download: a new link that is refused too is an error, not a loop", async () => {
+    const { server, a, b } = setup();
+    a.vault.write("n.md", "x");
+    await a.engine.sync();
+    expire(server, "getBlob", Infinity);
+    server.calls = {};
+    expect((await b.engine.sync())?.errors.length).toBe(1);
+    expect(server.calls.presignDownloads).toBe(2);
+  });
+
+  it.each(["edited", "deleted"])("download: a file %s meanwhile is left for the next sync, without an error", async (what) => {
+    const { server, a, b } = setup();
+    a.vault.write("n.md", "x");
+    a.vault.write("other.md", "o");
+    await a.engine.sync();
+    expire(server, "getBlob", 2);
+    const real = server.presignDownloads.bind(server);
+    let calls = 0;
+    server.presignDownloads = async (v, ids) => {
+      if (++calls === 2) {
+        if (what === "edited") a.vault.write("n.md", "newer");
+        else a.vault.delete("n.md");
+        await a.engine.sync();
+      }
+      return real(v, ids);
+    };
+    const report = await b.engine.sync();
+    expect(report?.errors).toEqual([]);
+    server.presignDownloads = real;
+    expect((await b.engine.sync())?.errors).toEqual([]);
+    expect(b.vault.snapshot()).toEqual(a.vault.snapshot());
+  });
+
+  it("upload: gets a new link and commits what was sent to it", async () => {
+    const { server, a, b } = setup();
+    a.vault.write("n.md", "x");
+    expire(server, "putBlob", 1);
+    const report = await a.engine.sync();
+    expect([report?.errors, report?.pushed]).toEqual([[], 1]);
+    expect((await b.engine.sync())?.errors).toEqual([]);
+    expect(b.vault.read("n.md")).toBe("x");
   });
 });
 

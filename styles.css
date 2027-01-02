@@ -44,6 +44,7 @@
 
 .obsync-buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--size-4-2);
   margin-bottom: var(--size-4-3);
 }
@@ -370,4 +371,130 @@
 /* "Delete from the cloud": the field where the vault's name is typed. */
 .obsync-confirm-name {
   width: 100%;
+}
+
+/* ---- Sync history and held deletions --------------------------------- */
+
+.obsync-history-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--size-4-2);
+  margin-bottom: var(--size-4-3);
+}
+
+.obsync-history-filters input {
+  flex: 1 1 12em;
+}
+
+.obsync-history-list {
+  max-height: 55vh;
+  overflow-y: auto;
+  font-size: var(--font-ui-small);
+}
+
+.obsync-history-time {
+  color: var(--text-muted);
+  margin-top: var(--size-4-3);
+}
+
+.obsync-history-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--size-4-2);
+  padding: var(--size-2-1) 0;
+  overflow-wrap: anywhere;
+}
+
+.obsync-history-kind {
+  flex: 0 0 12em;
+  color: var(--text-muted);
+}
+
+.obsync-history-kind.is-deleted {
+  color: var(--color-red);
+}
+
+.obsync-history-path {
+  flex: 1 1 16em;
+  min-width: 0;
+}
+
+.obsync-held-answers {
+  margin: var(--size-4-3) 0 0;
+}
+
+.obsync-update {
+  font-size: var(--font-ui-small);
+  margin-bottom: var(--size-4-2);
+}
+
+/* ---- Earlier versions and deleted files ------------------------------ */
+
+.modal.obsync-versions {
+  width: min(900px, 95vw);
+}
+
+.obsync-versions-columns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--size-4-4);
+}
+
+.obsync-versions-list {
+  flex: 1 1 15em;
+  max-height: 55vh;
+  overflow-y: auto;
+}
+
+.obsync-versions-row {
+  display: block;
+  width: 100%;
+  height: auto;
+  padding: var(--size-4-2);
+  background: none;
+  box-shadow: none;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.obsync-versions-row.is-chosen {
+  background: var(--background-modifier-active-hover);
+}
+
+.obsync-versions-preview {
+  flex: 2 1 20em;
+  min-width: 0;
+}
+
+.obsync-versions-text {
+  max-height: 48vh;
+  overflow: auto;
+  margin-top: var(--size-4-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--font-ui-small);
+  user-select: text;
+}
+
+/* On a phone the two are stacked: leave room for the text. */
+.is-phone .obsync-versions-list {
+  max-height: 28vh;
+}
+
+/* ---- Connecting another device --------------------------------------- */
+
+/* Dark on white in every theme: cameras need it that way round. */
+.obsync-qr {
+  width: min(260px, 100%);
+  margin: var(--size-4-4) auto;
+  background: #fff;
+  border-radius: var(--radius-m);
+}
+
+.obsync-qr svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  fill: #000;
 }

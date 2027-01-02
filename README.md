@@ -18,13 +18,13 @@
 | **Platforms** | Windows, macOS, Linux, iOS, Android. Mobile syncs while the app is open. |
 | **Languages** | English, Russian, German and French, following Obsidian's own language setting |
 | **Payment** | Card on obsyncian.com, or USDT, TON and other coins through Crypto Bot in Telegram. Crypto is a one-off invoice for 6 months ($18.90, $27 or $54) or a year, and never renews by itself. |
-| **Version history** | Replaced versions are kept on the server for 30 days. There is no in-app restore screen yet. |
+| **Version history** | Earlier versions and deleted files for 30 days, restored from inside Obsidian and decrypted on your device. |
 
 Prices as of December 2026; the current ones are on the [pricing page](https://obsyncian.com/pricing).
 
 **Who it's for:** people who want their vault on a phone and a computer without running anything themselves, at a lower price per GB than the official Sync, or who can't pay for the official Sync with their card.
 
-**Who should pick something else:** if you need to browse and restore old versions of a note from inside the app, or want first-party support, use the official Obsidian Sync. If you want free and don't mind setup, Syncthing, Remotely Save and Self-hosted LiveSync all work.
+**Who should pick something else:** if you need version history longer than 30 days, or want first-party support, use the official Obsidian Sync. If you want free and don't mind setup, Syncthing, Remotely Save and Self-hosted LiveSync all work.
 
 **[Website](https://obsyncian.com)** · **[Telegram bot](https://t.me/ObsyncianOfficialBot)** · **[Pricing](https://obsyncian.com/pricing)** · **[How encryption works](https://obsyncian.com/encryption)** · **[Privacy policy](https://obsyncian.com/privacy)**
 
@@ -34,7 +34,7 @@ Prices as of December 2026; the current ones are on the [pricing page](https://o
 
 🔐 **We can't read your notes.** Set an encryption passphrase when linking your vault (strongly recommended) and file contents **and file names** are encrypted on your device — AES-256-GCM with a PBKDF2-derived key (600k iterations) — before anything is uploaded. Our servers and storage only ever see ciphertext and random IDs. Without a passphrase, sync works but data is stored unencrypted.
 
-🛟 **Your notes can't be silently lost.** Every change is version-checked on the server, so two devices can never overwrite each other. If you edit the same note in two places, edits that don't overlap are merged into one note; when they touch the very same words you get *both* versions — one saved next to the original as `Name (conflict 2026-07-04 1130).md`. Deletes are tombstones rather than instant erasure, and replaced file versions are kept on the server for 30 days.
+🛟 **Your notes can't be silently lost.** Every change is version-checked on the server, so two devices can never overwrite each other. If you edit the same note in two places, edits that don't overlap are merged into one note; when they touch the very same words you get *both* versions — one saved next to the original as `Name (conflict 2026-07-04 1130).md`. Deletes are tombstones rather than instant erasure, and replaced file versions are kept on the server for 30 days: **Show earlier versions of this file** and **Open deleted files** in the command palette bring them back.
 
 ⚡️ **Zero setup.** Install → get a login code from our Telegram bot → set a passphrase → done. No VPS, no SSH keys, no CouchDB, no cloud-storage accounts to wire up.
 
@@ -49,7 +49,7 @@ Prices as of December 2026; the current ones are on the [pricing page](https://o
 1. Install and enable the plugin, then open **Settings → Syncian**.
 2. Log in with Telegram: press **Continue with Telegram**, open the bot, and enter the code it sends you. (Email codes work too.)
 3. Set an encryption passphrase (strongly recommended — this is what makes your data unreadable to us).
-4. Create a synced vault, or link an existing one from another device.
+4. Create a synced vault, or link an existing one from another device. Already syncing somewhere? **Settings → Syncian → Connect another device** there shows a QR code that takes care of steps 2 and 4.
 
 Sync runs automatically on file changes and on an interval. Commands: **Sync now**, **Pause/resume sync**, **Open sync status**.
 
@@ -59,7 +59,7 @@ Sync runs automatically on file changes and on an interval. Commands: **Sync now
 Your synced data becomes unrecoverable — that's the flip side of real end-to-end encryption. Your local files are untouched; reset and re-sync with a new passphrase.
 
 **What about conflicts?**
-Nothing is lost. By default, edits to different parts of a note are merged automatically; when two devices change the same words, the losing version is written next to the file as a conflict copy. Prefer a copy every time? Set **Conflict resolution** to **Create conflict file** in the plugin settings.
+Nothing is lost. By default, edits to different parts of a note are merged automatically; when two devices change the same words, the losing version is written next to the file as a conflict copy. Canvases are merged card by card. Prefer a copy every time? Set **Conflict resolution** to **Create conflict file** in the plugin settings.
 
 **How is it cheaper than alternatives?**
 Architecture: encrypted file bytes travel directly between your device and object storage via short-lived signed URLs — they never pass through our servers. That's radically cheaper to run, and the price reflects it.

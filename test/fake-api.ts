@@ -1,7 +1,7 @@
 // In-memory reimplementation of the server's sync semantics (mirrors
 // CommitFileChange + ChangesController on the Rails side) so two SyncEngines
 // can be driven against a shared "server" without network or Rails.
-import { ApiError, ChangeRecord, ChangesPage, CommitPayload, type VaultInfo } from "../src/api";
+import { ApiError, ChangeRecord, ChangesPage, CommitPayload, type DeletedVersion, type VaultInfo } from "../src/api";
 
 interface ServerEntry {
   file_id: string;
@@ -143,6 +143,8 @@ export class FakeApi {
   legacy = false;
   // Test hook: false while some device on the vault runs an older plugin.
   inPlaceRenames = true;
+  // The oldest protocol spoken on the vault otherwise; 3 syncs folders too.
+  protocol = 2;
 
   // Requests by endpoint, so tests can count round trips.
   calls: Record<string, number> = {};
@@ -172,7 +174,7 @@ export class FakeApi {
     const changes = all.slice(0, this.pageSize);
     const page: ChangesPage = { latest_revision: vault.latestRevision, changes, has_more: all.length > changes.length };
     if (this.legacy) return page;
-    return { ...page, min_protocol: this.inPlaceRenames ? 2 : 1, batch_limit: this.batchLimit, skip_deleted_through: skip };
+    return { ...page, min_protocol: this.inPlaceRenames ? this.protocol : 1, batch_limit: this.batchLimit, skip_deleted_through: skip };
   }
 
   async presignUploads(vaultId: string, sizes: number[]) {
@@ -280,6 +282,12 @@ export class FakeApi {
       blob_key: payload.deleted ? null : rename ? existing!.blob_key : (payload.blob_key ?? null),
       deleted: payload.deleted ?? false,
     };
+    if (!rename && existing?.blob_key && existing.blob_key !== payload.blob_key) {
+      this.retired.push({
+        id: this.retired.length + 1, file_id: payload.file_id, blob_key: existing.blob_key, size: existing.size,
+        ciphertext_hash: existing.ciphertext_hash, superseded_at: new Date(Date.UTC(2027, 0, 2, 9, this.retired.length)).toISOString(),
+      });
+    }
     vault.entries.set(payload.file_id, entry);
     return { ...entry, latest_revision: vault.latestRevision };
   }
@@ -295,5 +303,22 @@ export class FakeApi {
       }
     }
     return { downloads };
+  }
+
+  // Contents that were replaced or deleted (BlobVersion on the real server).
+  retired: (Omit<DeletedVersion, "encrypted_path"> & { blob_key: string })[] = [];
+
+  async fileVersions(_vaultId: string, fileId: string) {
+    return { versions: this.retired.filter((v) => v.file_id === fileId).reverse(), has_more: false };
+  }
+
+  async deletedFiles(vaultId: string) {
+    const last = new Map(this.retired.map((v) => [v.file_id, v]));
+    const gone = [...this.store(vaultId).entries.values()].filter((e) => e.deleted && last.has(e.file_id));
+    return { versions: gone.map((e) => ({ ...last.get(e.file_id)!, encrypted_path: e.encrypted_path })), has_more: false };
+  }
+
+  async versionDownload(_vaultId: string, id: number) {
+    return { get_url: this.retired[id - 1].blob_key };
   }
 }

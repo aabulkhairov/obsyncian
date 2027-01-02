@@ -1,11 +1,13 @@
-import { App, Notice, Platform, TFile, normalizePath } from "obsidian";
-import { ApiClient, ApiError, ChangeRecord, CommitPayload, isInterruption, type VaultInfo } from "./api";
+import { App, Notice, Platform, TFile, TFolder, normalizePath } from "obsidian";
+import { ApiClient, ApiError, ChangeRecord, CommitPayload, isExpiredLink, isInterruption, type VaultInfo } from "./api";
 import { BaseStore } from "./basestore";
-import { ConfigStore } from "./configstore";
+import { ConfigFile, ConfigStore, neverSyncedHidden } from "./configstore";
 import { Codec } from "./codec";
-import { isMergeablePath, merge3Markers, mergeJson, mergeUnion, tryDecodeUtf8 } from "./merge";
+import { isCanvasPath, isMergeablePath, merge3Markers, mergeCanvas, mergeJson, mergeUnion, tryDecodeUtf8 } from "./merge";
 import { classify, pathTraits, type Problem, type ProblemCode, type Stage } from "./diagnose";
+import { FOLDERS_PATH, PROTOCOL_FOLDERS, decodeFolders, encodeFolders, folderKey, nextFolders, type FolderState } from "./folders";
 import { t, tn } from "./i18n";
+import type { ChangeKind, SyncChange } from "./journal";
 import { conflictPath, creatableName, dirname, hasForbiddenNameChars, sha256Hex, windowsUnsafeName } from "./util";
 
 export interface IndexEntry {
@@ -58,6 +60,20 @@ export interface SyncState {
   // before this one mishandle a rename that arrives together with an edit, so
   // while any of them still syncs the vault a rename stays delete + create.
   renamesOk?: boolean;
+  // Hidden folders whose files the pulls so far included. One that is picked
+  // later needs the feed read again from the start.
+  hiddenPulled?: string[];
+  // file_ids whose deletion is held until the person answers (see the guard
+  // in push()). Kept so that neither a restart nor a few of the files coming
+  // back turns the rest into deletions nobody confirmed.
+  held?: string[];
+  // Folders emptied by another device's changes that this one still has to
+  // take away. Kept, as being cut short or a busy disk must not leave them.
+  vacated?: string[];
+  // Folders themselves, empty ones included (see folders.ts), and whether
+  // every device on the vault can take part, as of the previous pull.
+  folders?: FolderState;
+  foldersOk?: boolean;
 }
 
 export interface PendingChange {
@@ -87,6 +103,10 @@ export function adoptVaultState(state: SyncState, vaultId: string): boolean {
   state.pending = undefined;
   state.unwritable = undefined;
   state.renamesOk = undefined;
+  state.hiddenPulled = undefined;
+  state.held = undefined;
+  state.vacated = undefined;
+  state.folders = undefined;
   state.vaultId = vaultId || undefined;
   return false;
 }
@@ -104,6 +124,7 @@ export function moveStateToVault(state: SyncState, vaultId: string, index?: Reco
   state.cursor = cursor;
   state.pending = undefined;
   state.renamesOk = undefined;
+  state.folders = undefined; // the copy has its own list, under another version
   if (index) {
     state.files = index;
     return;
@@ -121,6 +142,9 @@ export interface SyncReport {
   conflicts: number;
   merged: number; // concurrent edits resolved by a clean 3-way merge
   renamed: number; // local renames/moves sent as such (no re-upload)
+  // The files behind the counters above, by name: for the history on this
+  // device only (see journal.ts), never for a report that leaves it.
+  changes: SyncChange[];
   errors: string[];
   // The same errors with every file path replaced by "<file>": the only form
   // that may leave the device (anonymous error reports). Note names are as
@@ -183,6 +207,18 @@ export interface SyncReport {
   vaultReplaced: VaultInfo | null;
 }
 
+// A synced file missing from this device whose deletion waits for an answer.
+export interface HeldFile {
+  fileId: string;
+  path: string;
+}
+
+// Counts a change and remembers which file it was.
+function note(report: SyncReport, kind: ChangeKind, path: string, from?: string): void {
+  report[kind]++;
+  report.changes.push(from !== undefined && from !== path ? { kind, path, from } : { kind, path });
+}
+
 // How overlapping edits (same lines changed on two devices) are resolved:
 // "merge" keeps a single file with inline conflict markers; "conflictFile"
 // keeps the local file and parks the remote version in a "(conflict …)" copy.
@@ -191,8 +227,11 @@ export type ConflictMode = "merge" | "conflictFile";
 interface SyncCallbacks {
   onStatus(text: string): void;
   saveState(): Promise<void>;
+  // What a cycle changed, also when it was cut short or failed halfway.
+  recordChanges?(changes: SyncChange[]): Promise<void>;
   excludes(): string[]; // folder prefixes to skip, e.g. ["Private", "Attachments/Huge"]
   syncConfig(): boolean; // sync the .obsidian config folder (plugins/themes/settings)?
+  hiddenFolders(): string[]; // other hidden top-level folders to sync, e.g. [".beresta"]
   conflictMode(): ConflictMode; // how to resolve overlapping concurrent edits
 }
 
@@ -210,6 +249,24 @@ export function isExcluded(path: string, excludes: string[]): boolean {
   });
 }
 
+// What the system leaves in folders by itself. Goes with the folder.
+function isSystemLitter(path: string): boolean {
+  return /(^|\/)(\.DS_Store|Thumbs\.db|desktop\.ini)$/i.test(path);
+}
+
+function startsWithBytes(whole: ArrayBuffer, start: ArrayBuffer | Uint8Array): boolean {
+  const a = new Uint8Array(whole), b = new Uint8Array(start);
+  return b.length <= a.length && b.every((byte, i) => a[i] === byte);
+}
+
+function sameBytes(a: ArrayBuffer, b: ArrayBuffer): boolean {
+  return a.byteLength === b.byteLength && startsWithBytes(a, b);
+}
+
+// Notes to ourselves among the shadow bases, which are named by file_id.
+const APPLYING = "_applying";
+const MERGED = "_merged-";
+
 function isJsonPath(path: string): boolean {
   return path.toLowerCase().endsWith(".json");
 }
@@ -220,7 +277,10 @@ function isBundledCodePath(path: string): boolean {
   return path.includes("/plugins/") || path.includes("/themes/");
 }
 
-const MAX_FILE_SIZE = 200 * 1024 * 1024;
+// The largest file any plan allows (Plus). Anything bigger would be refused by
+// the server anyway, so it is listed as too large without being read: on a
+// phone, reading it into memory alone can crash the app.
+export const MAX_FILE_SIZE = 250 * 1024 * 1024;
 // A single oversized file: skip just it and keep syncing the rest. It'll
 // keep failing every cycle until the file itself changes or the owner's plan
 // does, so don't re-attempt it in between (that'd be pure waste and, left
@@ -242,6 +302,9 @@ const PROGRESS_YIELD_EVERY = 25;
 // larger file still goes through, on its own).
 const PUSH_BATCH_BYTES = 32 * 1024 * 1024;
 const PULL_SLICE_BYTES = 32 * 1024 * 1024;
+// What a pull brings to a device before everything else: the text. Images,
+// PDFs and recordings that are new here follow once every note is in place.
+const NOTE_EXTENSIONS = new Set(["md", "txt", "canvas", "base"]);
 // Files per group when the server has no batch endpoints and each file is
 // still its own presign + commit.
 const UNBATCHED_GROUP = 20;
@@ -251,6 +314,9 @@ const OWN_CHANGE_TTL_MS = 60_000;
 // up to an hour, so a permanently bad one doesn't report an error per cycle.
 const RETRY_BASE_MS = 60_000;
 const RETRY_MAX_MS = 3_600_000;
+// A settings file sent this often in a day waits this long between uploads.
+const BUSY_UPLOADS = 12;
+const BUSY_PAUSE_MS = 2 * 3_600_000;
 // How often a stuck version conflict may trigger a re-read of the whole
 // change feed (see SyncEngine.pull).
 const RESCAN_MIN_INTERVAL_MS = 10 * 60_000;
@@ -321,7 +387,9 @@ const MAX_SIMILARITY_PAIRS = 250_000;
 const MIN_LINES_TO_PAIR = 4;
 const extensionOf = (path: string) => path.slice(path.lastIndexOf(".") + 1).toLowerCase();
 
-const foldCase = (path: string) => path.normalize("NFC").toLowerCase();
+const foldCase = folderKey;
+// Stands in for the modification time a folder doesn't have (isOwnChange).
+export const FOLDER_MADE = -1;
 
 // Thrown by applyRemoteChange when a change couldn't be applied for a reason
 // that's already been reported (or needs no report) — park and retry it.
@@ -390,10 +458,20 @@ export class SyncEngine {
   // periodic retry to notice a plan upgrade without re-hammering the
   // server every cycle in between. clearBlocked() forces an earlier retry
   // (e.g. right after the user upgrades) without waiting for a restart.
-  private blocked = new Map<string, { size: number; mtime: number; code: string }>();
+  // With nextAt: refused for a reason we don't know, so tried again, ever
+  // less often, rather than uploaded anew in every cycle.
+  private blocked = new Map<string, { size: number; mtime: number; code: string; attempts?: number; nextAt?: number }>();
   // The user's answer to a held mass deletion, consumed by the next cycle.
   private heldDecision: "delete" | "restore" | null = null;
-  private confirmedMassDelete = false;
+  // The files "delete" was said about: those the person was shown, and no
+  // others, even if more have gone missing since.
+  // Each leaves once the server has the deletion, or the file is back.
+  private confirmedDeletes = new Set<string>();
+  // What the guard in push() is holding, as of the last check. Unlike
+  // report.heldDeletions it survives a cycle that never got that far
+  // (offline), so the question stays on screen until it's answered.
+  held: HeldFile[] = [];
+  private hidden: string[] = []; // hidden folders synced in this cycle
   // path -> file_id of entries with an un-pushed local rename (serverPath
   // set), rebuilt each cycle. Lets the pull notice in O(1) that a different
   // file has just landed on a path such an entry is holding.
@@ -409,6 +487,10 @@ export class SyncEngine {
   // was typed since put conflict markers around a device's own text. Kept by
   // file id until that pull, and recognised there by the uploaded hash.
   private unconfirmed = new Map<string, { hash: string; job: PushJob }>();
+  // The same for a move: file_id -> the path it was sent to.
+  private unconfirmedMoves = new Map<string, string>();
+  private unconfirmedDeletes = new Set<string>();
+  private configUploads = new Map<string, number[]>(); // path -> when, in the last day
   // file_id -> the base version the last push sent and the server rejected
   // as stale (version_conflict). Normally the next pull brings the newer
   // version and the conflict resolves itself; one still at the same version
@@ -420,11 +502,18 @@ export class SyncEngine {
   // without a record after that pull is stuck the same way (see pull).
   private refusedNew = new Set<string>();
   private lastRescanAt = 0;
+  // Attachments the current pull has put off until the notes are in.
+  private attachmentsLeft: PendingChange[] = [];
   // Downloads this cycle that a lost connection cut off (see applyTracked).
   private interruptedIds = new Set<string>();
   // What the engine itself did to the vault, so the plugin can tell its own
   // writes from the user's when a file event fires. path -> resulting mtime,
   // or null for "we removed it / moved it away".
+  // Files being written from another device's changes, path -> file_id, also
+  // kept on disk (APPLYING): one cut off halfway by a crash or a full disk
+  // must be recognised as such, not taken for the person's own edit.
+  private applying = new Map<string, string>();
+  private applyingLoaded = false;
   private ownChanges = new Map<string, { mtime: number | null; at: number }>();
 
   constructor(
@@ -471,6 +560,14 @@ export class SyncEngine {
     for (const p of Object.values(this.state.pending ?? {})) p.nextAt = 0;
   }
 
+  // Has nobody else committed anything up to this revision that we haven't
+  // pulled? The newest being ours says nothing of the ones before it: another
+  // device's may have come in between our pull and our push.
+  onlyOwnSince(revision: number): boolean {
+    for (let r = this.state.cursor + 1; r <= revision; r++) if (!this.ownRevisions.has(r)) return false;
+    return true;
+  }
+
   // Was the commit that produced this revision ours? (See ChangeSignal.)
   isOwnRevision(revision: number): boolean {
     return this.ownRevisions.has(revision);
@@ -491,33 +588,42 @@ export class SyncEngine {
     this.ownChanges.set(path, { mtime, at: now });
   }
 
-  // Answers a held mass deletion (report.heldDeletions) for the next cycle:
-  // "delete" lets it through to the server, "restore" re-downloads the
-  // missing files instead.
+  // Answers a held mass deletion (this.held) for the next cycle:
+  // "delete" lets the deletion of those files through to the server, "restore"
+  // re-downloads the missing files instead. Which files is settled here, not
+  // when the cycle starts: one already running may find more.
   resolveHeldDeletions(decision: "delete" | "restore"): void {
     this.heldDecision = decision;
+    this.confirmedDeletes = new Set(decision === "delete" ? this.held.map((f) => f.fileId) : []);
+    // Bring back the folders that went with the files, too.
+    if (decision === "restore" && this.state.folders) this.state.folders.here = [];
   }
 
   async sync(): Promise<SyncReport | null> {
     if (this.running) return null;
     this.running = true;
-    const report: SyncReport = { pulled: 0, pushed: 0, deletedLocal: 0, deletedRemote: 0, conflicts: 0, merged: 0, renamed: 0, errors: [], reportable: [], problems: [], configApplied: 0, deferred: [], unwritablePaths: [], caseClashes: [], quotaBlocked: false, paymentRequired: false, vaultGone: false, heldDeletions: 0, interrupted: 0, offline: false, signedOut: false, vaultFrozen: false, vaultReplaced: null };
+    const report: SyncReport = { pulled: 0, pushed: 0, deletedLocal: 0, deletedRemote: 0, conflicts: 0, merged: 0, renamed: 0, changes: [], errors: [], reportable: [], problems: [], configApplied: 0, deferred: [], unwritablePaths: [], caseClashes: [], quotaBlocked: false, paymentRequired: false, vaultGone: false, heldDeletions: 0, interrupted: 0, offline: false, signedOut: false, vaultFrozen: false, vaultReplaced: null };
     this.interruptedIds.clear();
+    this.attachmentsLeft = [];
     const decision = this.heldDecision;
     this.heldDecision = null;
-    this.confirmedMassDelete = decision === "delete";
+    this.hidden = [...this.cb.hiddenFolders()]; // one answer for the whole cycle
     try {
       this.codec = await this.codecProvider();
+      await this.loadApplying();
       await this.detectLocalRenames();
       if (decision === "restore") await this.queueMissingForRestore();
       this.cb.onStatus(t("pulling…"));
       await this.pull(report);
+      await this.removeVacatedFolders();
+      await this.makeListedFolders();
       this.cb.onStatus(t("checking for changes…"));
       await this.push(report);
       // Once the account is over quota every further push fails identically,
       // so don't even attempt the config pass — the vault push already flagged
       // it and that's enough to pause the plugin.
       if (this.cb.syncConfig() && !report.quotaBlocked && !report.vaultFrozen) await this.pushConfig(report);
+      if (!report.quotaBlocked && !report.vaultFrozen) await this.pushHidden(report);
       this.state.lastSyncAt = Date.now();
       await this.cb.saveState();
       const at = new Date().toTimeString().slice(0, 5);
@@ -589,6 +695,7 @@ export class SyncEngine {
       throw e;
     } finally {
       this.running = false;
+      await this.cb.recordChanges?.(report.changes);
       await this.cb.saveState();
     }
   }
@@ -596,6 +703,17 @@ export class SyncEngine {
   // ---- pull ----------------------------------------------------------------
 
   private async pull(report: SyncReport): Promise<void> {
+    // A hidden folder picked since the last pull: its changes so far were
+    // skipped while the cursor moved past them, so read the feed again from
+    // the start. What this device already has is skipped as known.
+    const pulledBefore = this.state.hiddenPulled ?? [];
+    if (this.hidden.some((f) => !pulledBefore.includes(f))) this.state.cursor = 0;
+    if (this.state.foldersOk && !this.state.folders) {
+      // The list of folders may have been made before this device could read
+      // it, and the cursor moved past it.
+      this.state.folders = { version: 0, listed: [], here: [], searching: true };
+      this.state.cursor = 0;
+    }
     const startCursor = this.state.cursor;
     // Parked changes due for a retry, snapshotted before the pull: anything
     // this pull parks (or re-parks with a newer change) is a different record
@@ -604,10 +722,14 @@ export class SyncEngine {
     const due = Object.values(this.state.pending ?? {}).filter((p) => p.nextAt <= now);
     // A device with nothing at all doesn't need the vault's history of
     // deletions — ask the server to leave it out (see ApiClient.changes).
-    const fresh = this.state.cursor === 0 && Object.keys(this.state.files).length === 0;
+    // (Not while something is parked: its deletion may be among them.)
+    const fresh = this.state.cursor === 0 && !Object.keys(this.state.files).length && !Object.keys(this.state.pending ?? {}).length;
     let skipDeletedThrough: number | undefined;
     let processed = 0;
     await this.pullPages(report, startCursor, fresh, skipDeletedThrough, processed);
+    await this.applyParked(this.attachmentsLeft.splice(0), report);
+    if (this.state.folders) delete this.state.folders.searching;
+    if (this.hidden.length || this.state.hiddenPulled) this.state.hiddenPulled = [...this.hidden];
 
     // A file whose push was rejected as stale, still at that same version
     // after this pull, will be rejected forever: the newer version is behind
@@ -632,18 +754,47 @@ export class SyncEngine {
       this.state.cursor = 0;
       try {
         await this.pullPages(report, 0, false, undefined, 0);
+        await this.applyParked(this.attachmentsLeft.splice(0), report);
       } finally {
         this.state.cursor = Math.max(this.state.cursor, resume);
       }
     }
     for (const revision of this.ownRevisions) if (revision <= this.state.cursor) this.ownRevisions.delete(revision);
 
-    const retry = due.filter((p) => this.state.pending?.[p.change.file_id] === p).map((p) => p.change);
-    if (retry.length) {
-      const blobs = await this.prefetchBlobs(retry, report);
-      for (const change of retry) await this.applyTracked(change, report, blobs);
+    await this.applyParked(due, report);
+  }
+
+  // Applies parked changes that are still the latest word on their file.
+  private async applyParked(parked: PendingChange[], report: SyncReport): Promise<void> {
+    const changes = parked.filter((p) => this.state.pending?.[p.change.file_id] === p).map((p) => p.change);
+    let done = 0;
+    for (const slice of slicesBySize(changes, PULL_SLICE_BYTES)) {
+      const blobs = await this.prefetchBlobs(slice, report);
+      await this.markApplying(slice, blobs);
+      for (const change of slice) {
+        await this.applyTracked(change, report, blobs);
+        if (++done % PROGRESS_YIELD_EVERY === 0) await yieldToRenderer();
+      }
+      this.cb.onStatus(progressText(t("pulling attachments"), done, changes.length));
+      await this.settleApplying();
       await this.cb.saveState();
     }
+  }
+
+  // An attachment this device doesn't have yet waits until the notes are in:
+  // on a new phone they are what the person came for, and a few videos ahead
+  // of them in the feed would hold them up for minutes. It is parked like a
+  // change that couldn't be applied, so it survives the app being closed
+  // halfway, and a newer change to the same file replaces it.
+  private async leaveForLater(change: ChangeRecord): Promise<boolean> {
+    if (change.deleted || this.state.files[change.file_id] || this.unconfirmed.has(change.file_id)) return false;
+    let path: string;
+    try { path = normalizePath(await this.codec.decodePath(change.encrypted_path)); } catch { return false; }
+    if (path === FOLDERS_PATH || this.viaAdapter(path) || NOTE_EXTENSIONS.has(extensionOf(path))) return false;
+    const parked: PendingChange = { change, attempts: 0, nextAt: 0 };
+    (this.state.pending ??= {})[change.file_id] = parked;
+    this.attachmentsLeft.push(parked);
+    return true;
   }
 
   private async pullPages(
@@ -654,6 +805,7 @@ export class SyncEngine {
       const page = await this.api.changes(this.vaultId(), this.state.cursor, { fresh, skipDeletedThrough });
       if (fresh) skipDeletedThrough = page.skip_deleted_through;
       this.state.renamesOk = (page.min_protocol ?? 1) >= 2;
+      this.state.foldersOk = (page.min_protocol ?? 1) >= PROTOCOL_FOLDERS;
       this.batchLimit = page.batch_limit ?? 0;
       // Recomputed per page in case latest_revision creeps forward from a
       // concurrent commit mid-pull — good enough for a progress estimate.
@@ -661,8 +813,12 @@ export class SyncEngine {
       // A page is applied in slices bounded by bytes: a slice's blobs are all
       // downloaded before any is written, so a page of large attachments
       // taken whole could be gigabytes in memory.
-      for (const slice of slicesBySize(page.changes, PULL_SLICE_BYTES)) {
+      const later = new Set<ChangeRecord>();
+      for (const change of page.changes) if (await this.leaveForLater(change)) later.add(change);
+      processed += later.size;
+      for (const slice of slicesBySize(page.changes.filter((c) => !later.has(c)), PULL_SLICE_BYTES)) {
         const blobs = await this.prefetchBlobs(slice, report);
+        await this.markApplying(slice, blobs);
         for (const change of slice) {
           await this.applyTracked(change, report, blobs);
           this.state.cursor = Math.max(this.state.cursor, change.revision);
@@ -680,7 +836,10 @@ export class SyncEngine {
           if (processed % PROGRESS_YIELD_EVERY === 0) await yieldToRenderer();
         }
       }
+      // Everything on the page is applied or parked by now.
+      for (const change of later) this.state.cursor = Math.max(this.state.cursor, change.revision);
       await this.cb.saveState();
+      await this.settleApplying();
       if (!page.has_more) {
         this.state.cursor = Math.max(this.state.cursor, page.latest_revision);
         break;
@@ -733,12 +892,13 @@ export class SyncEngine {
     const gone = new Map<number, [string, IndexEntry][]>(); // by size: only hash what could match
     for (const [id, entry] of Object.entries(this.state.files)) {
       indexed.add(entry.path);
-      if (entry.size < 0 || this.configStore.owns(entry.path) || isExcluded(entry.path, excludes)) continue;
+      if (entry.size < 0 || this.viaAdapter(entry.path) || isExcluded(entry.path, excludes)) continue;
       if (this.app.vault.getAbstractFileByPath(entry.path) instanceof TFile) continue;
       const list = gone.get(entry.size);
       if (list) list.push([id, entry]);
       else gone.set(entry.size, [[id, entry]]);
     }
+    if (gone.size) await this.followCaseChanges(gone, indexed, excludes);
     if (gone.size && this.state.renamesOk) {
       const fresh: TFile[] = []; // not on the index and not an exact copy of anything that went missing
       for (const file of this.app.vault.getFiles()) {
@@ -763,12 +923,128 @@ export class SyncEngine {
     }
   }
 
+  // Only the letter case of a name changed, the file's own or a folder's: the
+  // same file whatever its content, so it isn't left to the comparison of
+  // contents, which a short note edited right after the rename fails. Taken as
+  // a deletion plus a new file it would stay under its old name on the other
+  // devices and never get an edit again. While renames can't be sent, the
+  // server and the other devices simply keep the old spelling.
+  private async followCaseChanges(gone: Map<number, [string, IndexEntry][]>, indexed: Set<string>, excludes: string[]): Promise<void> {
+    const lost = new Map<string, [string, IndexEntry][]>();
+    for (const item of [...gone.values()].flat()) {
+      const key = foldCase(item[1].path);
+      lost.set(key, [...(lost.get(key) ?? []), item]);
+    }
+    for (const file of this.app.vault.getFiles()) {
+      if (indexed.has(file.path) || isExcluded(file.path, excludes)) continue;
+      const key = foldCase(file.path);
+      const twins = lost.get(key);
+      if (twins?.length !== 1) continue; // none, or no telling which
+      lost.delete(key);
+      const [id, entry] = twins[0];
+      if (this.state.renamesOk) this.followMove(id, entry, file);
+      else this.respell(id, entry, file.path);
+      indexed.add(file.path);
+      const left = gone.get(entry.size)!.filter(([other]) => other !== id);
+      if (left.length) gone.set(entry.size, left);
+      else gone.delete(entry.size);
+    }
+  }
+
+  // The file is spelled `path` here; the server keeps its own spelling.
+  private respell(id: string, entry: IndexEntry, path: string): void {
+    const { serverSpelling, ...kept } = entry;
+    const atServer = serverSpelling ?? entry.path;
+    this.updateEntry(id, entry.serverPath === undefined && atServer !== path ? { ...kept, path, serverSpelling: atServer } : { ...kept, path });
+  }
+
+  // The other device changed only the letter case of a folder. On storage that
+  // ignores case, moving the files one by one leaves the folder itself under
+  // its old name while Obsidian lists them under the new one, so the folder is
+  // renamed, and everything in it follows.
+  private async followFolderCase(from: string, to: string): Promise<void> {
+    const old = from.split("/").slice(0, -1);
+    const wanted = to.split("/").slice(0, -1);
+    for (let i = 0; i < Math.min(old.length, wanted.length); i++) {
+      if (old[i] === wanted[i]) continue;
+      if (foldCase(old[i]) !== foldCase(wanted[i])) return;
+      const source = [...wanted.slice(0, i), old[i]].join("/");
+      const target = wanted.slice(0, i + 1).join("/");
+      const folder = this.app.vault.getAbstractFileByPath(source);
+      // Both there: storage that tells them apart, so files do move one by one.
+      if (!(folder instanceof TFolder) || this.app.vault.getAbstractFileByPath(target)) return;
+      try {
+        await this.app.vault.rename(folder, target);
+      } catch {
+        return; // refused (Obsidian on a phone): the file is handled on its own
+      }
+      this.noteOwnChange(source, null);
+      this.noteOwnChange(target, FOLDER_MADE);
+      this.state.vacated = this.state.vacated?.map((d) => d === source || d.startsWith(source + "/") ? target + d.slice(source.length) : d);
+      for (const [id, entry] of Object.entries(this.state.files)) {
+        if (!entry.path.startsWith(source + "/")) continue;
+        const path = target + entry.path.slice(source.length);
+        if (this.standingRenames.get(entry.path) === id) {
+          this.standingRenames.delete(entry.path);
+          this.standingRenames.set(path, id);
+        }
+        this.noteOwnChange(entry.path, null);
+        this.respell(id, entry, path);
+        this.noteOwnWrite(path);
+      }
+    }
+  }
+
+  // The server wants this file where another synced file with the very same
+  // content sits, one that is itself due elsewhere: another device renamed
+  // their folder and took the copies for one another (up to 1.0.68). Neither
+  // could ever move, each one's place being taken. The files are alike, so the
+  // two entries trade paths and nothing on disk is touched. Each path keeps
+  // its own mtime and size, so an edit not sent yet is still seen as one.
+  private tradePlaces(fileId: string, entry: IndexEntry, path: string): IndexEntry | null {
+    const found = Object.entries(this.state.files).find(([id, e]) => id !== fileId && e.path === path);
+    if (!found) return null;
+    const [otherId, other] = found;
+    if (other.localHash !== entry.localHash || entry.serverPath !== undefined || other.serverPath !== undefined) return null;
+    if (![entry.path, path].every((p) => this.app.vault.getAbstractFileByPath(p) instanceof TFile)) return null;
+    this.updateEntry(otherId, { ...other, path: entry.path, mtime: entry.mtime, size: entry.size });
+    const moved = { ...entry, path, mtime: other.mtime, size: other.size };
+    this.updateEntry(fileId, moved);
+    return moved;
+  }
+
+  // Another file is about to come to `path`, where one of ours is. Ours steps
+  // aside under a conflict-copy name rather than being mistaken for it: when
+  // the server says it moved as well, it goes on to its own new place in this
+  // same pull, otherwise the push sends it up under the new name.
+  private async makeRoom(path: string, forId: string): Promise<void> {
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof TFile)) return;
+    const wanted = normalizePath(creatableName(conflictPath(path)));
+    let aside = wanted;
+    for (let n = 2; this.app.vault.getAbstractFileByPath(aside); n++) aside = wanted.replace(/\)(\.[^./]*)?$/, ` ${n})$1`);
+    await this.app.vault.rename(file, aside);
+    this.noteOwnChange(path, null);
+    this.noteOwnWrite(aside);
+    for (const [id, e] of this.othersAt(path, forId)) {
+      const { serverSpelling, ...kept } = e;
+      this.standingRenames.delete(path);
+      this.standingRenames.set(aside, id);
+      this.updateEntry(id, { ...kept, path: aside, serverPath: e.serverPath ?? serverSpelling ?? path });
+    }
+  }
+
+  private othersAt(path: string, fileId: string): [string, IndexEntry][] {
+    return Object.entries(this.state.files).filter(([id, e]) => id !== fileId && e.path === path);
+  }
+
   // The entry follows its file to the file's new path and remembers where the
   // server still has it.
   private followMove(id: string, entry: IndexEntry, file: TFile): void {
     const serverPath = entry.serverPath ?? entry.serverSpelling ?? entry.path;
     const { serverSpelling: _old, ...kept } = entry;
-    const moved: IndexEntry = { ...kept, path: file.path, mtime: file.stat.mtime, size: file.stat.size, serverPath };
+    // mtime 0: it may have been edited too, so the push has to read it.
+    const moved: IndexEntry = { ...kept, path: file.path, mtime: 0, serverPath };
     if (serverPath === file.path) delete moved.serverPath; // moved back before we ever told anyone
     this.updateEntry(id, moved);
   }
@@ -846,7 +1122,7 @@ export class SyncEngine {
     const excludes = this.cb.excludes();
     const out: [string, IndexEntry][] = [];
     for (const [id, entry] of Object.entries(this.state.files)) {
-      if (this.configStore.owns(entry.path) || isExcluded(entry.path, excludes)) continue;
+      if (this.viaAdapter(entry.path) || isExcluded(entry.path, excludes)) continue;
       if (!(this.app.vault.getAbstractFileByPath(entry.path) instanceof TFile)) out.push([id, entry]);
     }
     return out;
@@ -899,7 +1175,11 @@ export class SyncEngine {
       // download. Applying it then fails and parks it with the usual backoff.
       let path: string;
       try { path = await this.codec.decodePath(c.encrypted_path); } catch { continue; }
-      if (this.configStore.foreignConfig(normalizePath(path))) continue;
+      if (path === FOLDERS_PATH) {
+        if (this.isNewFolderList(c)) need.push(c);
+        continue;
+      }
+      if (this.skipsHidden(normalizePath(path))) continue;
       // Config files when the toggle is off: never applied, so don't spend
       // bandwidth fetching their blobs (the change is skipped and the cursor
       // advances regardless).
@@ -932,13 +1212,36 @@ export class SyncEngine {
           continue;
         }
         try {
-          const bytes = await this.api.getBlob(url, sizes.get(fileId));
+          let renewed = false;
+          let bytes: ArrayBuffer;
+          try {
+            bytes = await this.api.getBlob(url, sizes.get(fileId));
+          } catch (e) {
+            if (!isExpiredLink(e)) throw e;
+            renewed = true;
+            const { downloads } = await this.api.presignDownloads(this.vaultId(), [fileId]);
+            const link = downloads.find((d) => d.file_id === fileId);
+            if (!link) {
+              // Deleted since this pull began; the next one brings that.
+              this.interruptedIds.add(fileId);
+              report.interrupted++;
+              continue;
+            }
+            bytes = await this.api.getBlob(link.get_url, sizes.get(fileId));
+          }
           // What arrived must be what was uploaded. A proxy, captive portal
           // or filter answering 200 with a page of its own would otherwise be
           // written into the note (encrypted vaults catch it when decrypting,
           // plain ones did not).
           const expected = hashes.get(fileId);
           if (expected && (await sha256Hex(bytes)) !== expected) {
+            if (renewed) {
+              // A new link leads to the file as it is now, which may be a
+              // newer version than this pull knows of: the next one does.
+              this.interruptedIds.add(fileId);
+              report.interrupted++;
+              continue;
+            }
             recordError(report, `download ${fileId}: the file arrived damaged or replaced on the way (checksum differs); trying again later`, undefined, "pull");
             continue;
           }
@@ -969,6 +1272,13 @@ export class SyncEngine {
     if (entry && entry.version >= change.version) return;
 
     if (change.deleted) {
+      // Nobody deletes the list of folders; should it happen, the next push
+      // makes it anew from what this device knows.
+      if (this.state.folders?.fileId === change.file_id) {
+        this.state.folders.fileId = undefined;
+        this.state.folders.version = 0;
+        return;
+      }
       this.clearUnwritable(change.file_id);
       await this.applyRemoteDelete(change, entry, report);
       return;
@@ -977,10 +1287,15 @@ export class SyncEngine {
     // Remote paths come from another device — normalize before touching disk.
     let path = normalizePath(await this.codec.decodePath(change.encrypted_path));
 
-    // Another device's settings folder (".obsidian_mob" on a phone that
-    // overrides the config folder). Nothing for this device to do, and the
-    // vault API can't write there: skip it without an error.
-    if (this.configStore.foreignConfig(path)) return;
+    if (path === FOLDERS_PATH) {
+      await this.takeFolderList(change, blobs);
+      return;
+    }
+
+    // A hidden folder not picked on this device, or another device's settings
+    // folder (".obsidian_mob" on a phone that overrides the config folder).
+    // Nothing for this device to do: skip it without an error.
+    if (this.skipsHidden(path)) return;
 
     // Our own upload, committed by the server although we never heard back:
     // record it as synced. Whatever was typed since is an ordinary local
@@ -989,7 +1304,18 @@ export class SyncEngine {
     if (sent) {
       this.unconfirmed.delete(change.file_id);
       const { hash, job } = sent;
-      if (hash === change.ciphertext_hash && job.path === path && (entry?.path ?? path) === path) {
+      if (hash === change.ciphertext_hash && job.path === path && entry && entry.path !== path) {
+        // Moved again since: that move stands, on top of what was uploaded.
+        this.updateEntry(change.file_id, {
+          ...entry, version: change.version,
+          localHash: job.localHash, remoteHash: change.ciphertext_hash,
+          mtime: 0, size: job.size, serverPath: path,
+        });
+        await this.saveBase(change.file_id, path, job.bytes);
+        return;
+      }
+      if (hash === change.ciphertext_hash && job.path === path) {
+        if (!entry) this.releaseStandingRename(path, change.file_id);
         this.updateEntry(change.file_id, {
           path, version: change.version,
           localHash: job.localHash, remoteHash: change.ciphertext_hash,
@@ -998,6 +1324,16 @@ export class SyncEngine {
         await this.saveBase(change.file_id, path, job.bytes);
         return;
       }
+    }
+
+    const sentMove = this.unconfirmedMoves.get(change.file_id);
+    this.unconfirmedMoves.delete(change.file_id);
+    if (entry && sentMove === path) {
+      // Our own move coming back, not another device's. What the person did
+      // with the file since still has to go out.
+      const { serverPath: _before, ...rest } = entry;
+      entry = entry.path === path ? rest : { ...rest, serverPath: path };
+      this.updateEntry(change.file_id, entry);
     }
 
     // We renamed this file locally and haven't pushed that yet. If the remote
@@ -1012,6 +1348,9 @@ export class SyncEngine {
         standing = entry.serverPath;
         path = entry.path;
       } else {
+        // Already where the remote has it: our own move, cut off before it was
+        // recorded, and taken for the person's since.
+        if (path === entry.path) this.markVacated(entry.serverPath);
         const { serverPath: _dropped, ...rest } = entry;
         entry = rest;
         this.updateEntry(change.file_id, entry);
@@ -1019,7 +1358,7 @@ export class SyncEngine {
       }
     }
     // Already here under another spelling: apply to that file.
-    const spellable = path === serverPath && !this.configStore.owns(path) && !isExcluded(path, this.cb.excludes());
+    const spellable = path === serverPath && !this.viaAdapter(path) && !isExcluded(path, this.cb.excludes());
     if (spellable) path = this.pickSpelling(change.file_id, entry, path, await this.localSpelling(path), report);
     try {
       await this.applyRemoteContent(change, entry, path, report, blobs);
@@ -1049,7 +1388,13 @@ export class SyncEngine {
   // the case of the name: an ordinary rename, applied at the server's path.
   // Another synced file there is a clash, parked and listed.
   private pickSpelling(fileId: string, entry: IndexEntry | undefined, path: string, local: string, report: SyncReport): string {
-    if (local === path || entry?.path === local) return path;
+    if (local === path) return path;
+    // The other device changed the case of the name (a folder, usually). An
+    // ordinary rename, but phones refuse it: their storage calls the new name
+    // taken by the file being moved ("Destination file already exists!", on
+    // every sync, for every file of the folder). There the file stays under
+    // the spelling it has; the server's is remembered and sent back on push.
+    if (entry?.path === local) return Platform.isMobile ? local : path;
     if (Object.entries(this.state.files).some(([id, e]) => id !== fileId && e.path === local)) {
       if (!report.caseClashes.includes(path)) report.caseClashes.push(path);
       throw new RetryLater();
@@ -1135,14 +1480,45 @@ export class SyncEngine {
     }
     this.clearUnwritable(change.file_id);
 
+    // A picked hidden folder: written the same way as the config folder.
+    if (this.configStore.foreignConfig(path)) {
+      await this.applyRemoteConfigChange(change, entry, path, report, blobs);
+      return;
+    }
+
     // Renamed on the other device, with or without a content change. Move
     // our copy first, so whatever comes next — nothing, a plain update, a
     // merge with local edits — happens at the new path instead of leaving the
     // old file behind to be re-uploaded as a new one.
     if (entry && entry.path !== path) {
+      await this.followFolderCase(entry.path, path);
+      entry = this.state.files[change.file_id] ?? entry;
+    }
+    if (entry && entry.path !== path) {
+      const movedFrom = entry.path;
       const pure = entry.remoteHash === change.ciphertext_hash;
       const file = this.app.vault.getAbstractFileByPath(entry.path);
-      if (file instanceof TFile && (pure || !this.app.vault.getAbstractFileByPath(path))) {
+      const swapped = pure ? this.tradePlaces(change.file_id, entry, path) : null;
+      if (!swapped && !(file instanceof TFile) && await this.unlisted(entry.path)) throw new RetryLater();
+      let dropped = false;
+      const there = swapped ? null : this.app.vault.getAbstractFileByPath(path);
+      if (there instanceof TFile) {
+        const tracked = this.othersAt(path, change.file_id).length > 0;
+        if (!(file instanceof TFile)) {
+          if (tracked) await this.makeRoom(path, change.file_id);
+        } else if (!tracked && await this.sameContent(file, there)) {
+          // The same note is there already: one copy is enough.
+          await this.trash(file);
+          this.noteOwnChange(entry.path, null);
+          entry = { ...entry, mtime: 0 };
+          dropped = true;
+        } else {
+          await this.makeRoom(path, change.file_id);
+        }
+      }
+      if (swapped) entry = swapped;
+      else if (dropped) { /* the one at the new path takes over */ }
+      else if (file instanceof TFile && (pure || !this.app.vault.getAbstractFileByPath(path))) {
         const from = entry.path;
         await this.ensureFolder(path);
         // vault.rename, not fileManager.renameFile: that one rewrites links in
@@ -1156,10 +1532,12 @@ export class SyncEngine {
         this.noteOwnChange(from, null);
         this.noteOwnWrite(path);
       }
+      // Also when it had moved already: a sync cut off right after the move.
+      if (!swapped) this.markVacated(movedFrom);
       entry = { ...entry, path };
       if (pure) {
         this.updateEntry(change.file_id, { ...entry, version: change.version });
-        report.pulled++;
+        note(report, "pulled", path, movedFrom);
         return;
       }
       // Version left as is: if the content below fails to apply, it's retried.
@@ -1176,8 +1554,17 @@ export class SyncEngine {
     const remoteBytes = blobs.get(change.file_id);
     if (!remoteBytes) throw new RetryLater(); // presign/fetch failed — already recorded in report.errors
     const plaintext = await this.codec.decodeContent(remoteBytes);
+    if (!entry && this.app.vault.getAbstractFileByPath(path)) {
+      // One of our synced files has this name, and the server allows a name
+      // only once: it must have been moved or deleted there, which comes later
+      // in the feed. Taking the newcomer for it would mix the two up, and the
+      // move would then carry the new note away. (Servers from before that
+      // rule, known by having no batches, can hold two ids for one path.)
+      const owner = this.othersAt(path, change.file_id)[0]?.[1];
+      if (owner && owner.serverPath === undefined && !owner.pathLost && this.batchLimit > 0) await this.makeRoom(path, change.file_id);
+      else this.releaseStandingRename(path, change.file_id);
+    }
     const localFile = this.app.vault.getAbstractFileByPath(path);
-    if (!entry && localFile) this.releaseStandingRename(path, change.file_id);
 
     if (localFile instanceof TFile) {
       const localBytes = await this.app.vault.readBinary(localFile);
@@ -1196,7 +1583,8 @@ export class SyncEngine {
       }
 
       const locallyModified = !entry || entry.localHash !== localHash || entry.path !== path;
-      if (locallyModified && await this.resolveConcurrent(change, entry, path, localBytes, localHash, plaintext, remotePlainHash, report)) {
+      const cutOff = this.applying.get(path) === change.file_id && startsWithBytes(plaintext, localBytes);
+      if (locallyModified && !cutOff && await this.resolveConcurrent(change, entry, path, localBytes, localHash, plaintext, remotePlainHash, report)) {
         return;
       }
     }
@@ -1214,7 +1602,7 @@ export class SyncEngine {
       mtime: written.stat.mtime, size: written.stat.size,
     });
     await this.saveBase(change.file_id, path, plaintext);
-    report.pulled++;
+    note(report, "pulled", path);
   }
 
   // The local file and the incoming remote version differ, and the local one
@@ -1251,8 +1639,17 @@ export class SyncEngine {
       await this.saveBase(change.file_id, path, plaintext);
     };
 
+    const kept = mergeable ? await this.keptMerge(change) : null;
+    if (kept && startsWithBytes(kept, localBytes)) {
+      if (kept.byteLength !== localBytes.byteLength) await this.writeLocal(path, kept);
+      await adoptRemoteAsBase();
+      await this.base.remove(MERGED + change.file_id);
+      note(report, "merged", path);
+      return true;
+    }
+
     let merged: { bytes: ArrayBuffer; conflict: boolean; union?: boolean } | null =
-      entry && mergeable ? await this.tryMerge(change.file_id, entry, localBytes, plaintext) : null;
+      entry && mergeable ? await this.tryMerge(change.file_id, path, entry, localBytes, plaintext) : null;
 
     if (!merged && mergeable) {
       const baseBytes = await this.base.read(change.file_id);
@@ -1267,7 +1664,9 @@ export class SyncEngine {
       }
       const local = tryDecodeUtf8(localBytes);
       const remote = tryDecodeUtf8(plaintext);
-      const union = local !== null && remote !== null ? mergeUnion(local, remote) : null;
+      const canvas = isCanvasPath(path) && local !== null && remote !== null ? mergeCanvas(null, local, remote) : null;
+      if (canvas) merged = { bytes: new TextEncoder().encode(canvas.text).buffer as ArrayBuffer, conflict: canvas.conflict };
+      const union = !isCanvasPath(path) && local !== null && remote !== null ? mergeUnion(local, remote) : null;
       if (union) {
         merged = { bytes: new TextEncoder().encode(union.text).buffer as ArrayBuffer, conflict: union.overlap, union: true };
       }
@@ -1276,9 +1675,10 @@ export class SyncEngine {
     // Overlapping edits honour the setting: inline in "Automatically merge",
     // a conflict copy in "Create conflict file".
     if (merged && (!merged.conflict || this.cb.conflictMode() === "merge")) {
-      await this.writeLocal(path, merged.bytes);
+      await this.writeMerged(change, path, merged.bytes);
       await adoptRemoteAsBase();
-      report.merged++;
+      await this.base.remove(MERGED + change.file_id);
+      note(report, "merged", path);
       new Notice(
         merged.union && merged.conflict
           ? `Syncian: ${t("combined two versions of {path} that had no shared history — where they differed both were kept, so check for duplicated lines.", { path })}`
@@ -1293,12 +1693,25 @@ export class SyncEngine {
     // remote version in a conflict copy.
     // The copy is a new file, so its name has to be one Obsidian will create
     // even when the original's isn't.
-    const copy = normalizePath(creatableName(conflictPath(path)));
-    await this.app.vault.createBinary(copy, plaintext);
+    if (!(await this.hasConflictCopy(path, plaintext))) {
+      const copy = normalizePath(creatableName(conflictPath(path)));
+      await this.app.vault.createBinary(copy, plaintext);
+    }
     await adoptRemoteAsBase();
-    report.conflicts++;
+    note(report, "conflicts", path);
     new Notice(`Syncian: ${t("conflict on {path} — saved a conflict copy.", { path })}`);
     return true;
+  }
+
+  // The copy was made by a sync that was then cut off: this is the same
+  // conflict, not a second one.
+  private async hasConflictCopy(path: string, bytes: ArrayBuffer): Promise<boolean> {
+    const start = normalizePath(creatableName(conflictPath(path))).split(" (conflict ")[0] + " (conflict ";
+    for (const file of this.app.vault.getFiles()) {
+      if (!file.path.startsWith(start) || file.stat.size !== bytes.byteLength) continue;
+      if ((await sha256Hex(await this.app.vault.readBinary(file))) === (await sha256Hex(bytes))) return true;
+    }
+    return false;
   }
 
   // Config files (.obsidian/…) applied through the adapter. When both sides
@@ -1326,7 +1739,7 @@ export class SyncEngine {
         ...entry, path, version: change.version,
         mtime: st?.mtime ?? 0, size: st?.size ?? -1,
       });
-      report.pulled++;
+      note(report, "pulled", path, entry.path);
       return;
     }
 
@@ -1363,11 +1776,11 @@ export class SyncEngine {
           mtime: 0, size: -1, // …force the push scan to re-hash and upload the merge
         });
         await this.saveConfigBase(change.file_id, path, plaintext);
-        report.merged++;
-        report.configApplied++;
+        note(report, "merged", path);
+        if (this.configStore.owns(path)) report.configApplied++;
         return;
       }
-      if (locallyModified && !isBundledCodePath(path)) {
+      if (locallyModified && !(this.configStore.owns(path) && isBundledCodePath(path))) {
         const copy = normalizePath(conflictPath(path));
         await this.configStore.write(copy, plaintext);
         this.updateEntry(change.file_id, {
@@ -1377,7 +1790,7 @@ export class SyncEngine {
           mtime: 0, size: -1, // …but force the push scan to re-hash and upload local
         });
         await this.saveConfigBase(change.file_id, path, plaintext);
-        report.conflicts++;
+        note(report, "conflicts", path);
         new Notice(`Syncian: ${t("conflict on {path} — saved a conflict copy.", { path })}`);
         return;
       }
@@ -1392,8 +1805,8 @@ export class SyncEngine {
       mtime: st?.mtime ?? 0, size: st?.size ?? -1,
     });
     await this.saveConfigBase(change.file_id, path, plaintext);
-    report.pulled++;
-    report.configApplied++;
+    note(report, "pulled", path);
+    if (this.configStore.owns(path)) report.configApplied++;
   }
 
   // Shadow base for settings JSON only — the one kind of config file that
@@ -1436,6 +1849,7 @@ export class SyncEngine {
   // setting) whether to keep that or fall back to a conflict copy.
   private async tryMerge(
     fileId: string,
+    path: string,
     entry: IndexEntry,
     localBytes: ArrayBuffer,
     remoteBytes: ArrayBuffer
@@ -1446,7 +1860,9 @@ export class SyncEngine {
     const local = tryDecodeUtf8(localBytes);
     const remote = tryDecodeUtf8(remoteBytes);
     if (base === null || local === null || remote === null) return null;
-    const { text, conflict } = merge3Markers(base, local, remote);
+    const merged = isCanvasPath(path) ? mergeCanvas(base, local, remote) : merge3Markers(base, local, remote);
+    if (!merged) return null;
+    const { text, conflict } = merged;
     return { bytes: new TextEncoder().encode(text).buffer, conflict };
   }
 
@@ -1464,16 +1880,24 @@ export class SyncEngine {
 
   private async applyRemoteDelete(change: ChangeRecord, entry: IndexEntry | undefined, report: SyncReport): Promise<void> {
     if (!entry) return;
+    if (this.unconfirmedDeletes.delete(change.file_id)) {
+      // Our own deletion coming back. A file the entry points to now was made
+      // since, with the same text: a new one.
+      delete this.state.files[change.file_id];
+      await this.base.remove(change.file_id);
+      return;
+    }
 
-    // Config files: delete via the adapter, and only when the toggle is on.
-    if (this.configStore.owns(entry.path)) {
-      if (!this.cb.syncConfig()) return; // toggle off: don't touch it, keep the index entry
+    // Config files and picked hidden folders: delete via the adapter, and only
+    // while they are synced here. Otherwise keep the file and the index entry.
+    if (this.viaAdapter(entry.path)) {
+      if (this.configStore.owns(entry.path) ? !this.cb.syncConfig() : this.skipsHidden(entry.path)) return;
       let localBytes: ArrayBuffer | null = null;
       try { localBytes = await this.configStore.read(entry.path); } catch { localBytes = null; }
       if (localBytes) {
         if ((await sha256Hex(localBytes)) === entry.localHash) {
           await this.configStore.remove(entry.path);
-          report.deletedLocal++;
+          note(report, "deletedLocal", entry.path);
         }
         // Modified locally since last sync: keep it. Dropping the index entry
         // makes the next push treat it as new (delete loses to edit).
@@ -1487,13 +1911,17 @@ export class SyncEngine {
     if (file instanceof TFile) {
       const localHash = await sha256Hex(await this.app.vault.readBinary(file));
       if (localHash === entry.localHash) {
-        // trashFile (not Vault.trash) respects the user's deletion preference.
-        await this.app.fileManager.trashFile(file);
+        await this.trash(file);
         this.noteOwnChange(entry.path, null);
-        report.deletedLocal++;
+        this.markVacated(entry.path);
+        note(report, "deletedLocal", entry.path);
       }
       // Locally modified since last sync: keep the file. Dropping the index
       // entry makes the push scan treat it as brand new (delete loses to edit).
+    } else if (await this.unlisted(entry.path)) {
+      throw new RetryLater();
+    } else {
+      this.markVacated(entry.path); // trashed by a sync that was then cut off
     }
     delete this.state.files[change.file_id];
     await this.base.remove(change.file_id);
@@ -1522,7 +1950,7 @@ export class SyncEngine {
     // Drop stale entries for files that no longer exist — otherwise a
     // renamed/deleted file's block never clears.
     for (const path of this.blocked.keys()) {
-      if (!seen.has(path)) this.blocked.delete(path);
+      if (!seen.has(path) && !this.viaAdapter(path)) this.blocked.delete(path);
     }
 
     // A file the server has and we haven't managed to apply yet: uploading
@@ -1537,6 +1965,9 @@ export class SyncEngine {
     for (const file of localFiles) {
       if (run.halted) break;
       if (!byPath.has(file.path) && waiting.has(foldCase(file.path))) continue;
+      // Possibly half of another device's version: the retry settles it.
+      const writing = this.applying.get(file.path);
+      if (writing && this.state.pending?.[writing]) continue;
       try {
         // Snapshot the stat BEFORE reading. Obsidian updates TFile.stat in
         // place, so reading it after the upload would pair a newer mtime with
@@ -1577,7 +2008,7 @@ export class SyncEngine {
     //
     // Walks the index, not byPath: when two ids share a deleted path, both go.
     const vaultEntries = Object.entries(this.state.files)
-      .filter(([, entry]) => !this.configStore.owns(entry.path) && !isExcluded(entry.path, excludes));
+      .filter(([, entry]) => !this.viaAdapter(entry.path) && !isExcluded(entry.path, excludes));
     //
     // getFiles() is only what Obsidian has indexed. A file can be absent from
     // it and still be right there: its name in the other Unicode form (macOS
@@ -1594,15 +2025,27 @@ export class SyncEngine {
       if (await this.app.vault.adapter.exists(path).catch(() => false)) { onDisk++; continue; }
       gone.push(item);
     }
-    const missing = gone;
-    if (!this.confirmedMassDelete && missing.length >= MASS_DELETE_MIN && missing.length * 3 > vaultEntries.length) {
-      report.heldDeletions = missing.length;
-      report.heldDiagnostic = `held ${missing.length} deletions: ${vaultEntries.length} indexed, ${localFiles.length} files visible to Obsidian, ` +
+    const confirmed = gone.filter(([id]) => this.confirmedDeletes.has(id));
+    const missing = gone.filter(([id]) => !this.confirmedDeletes.has(id));
+    const goneIds = new Set(gone.map(([id]) => id));
+    // What was asked about stays held until it's answered or the file is
+    // back, however many are left: only new deletions are judged by number.
+    const before = new Set(this.state.held);
+    const tooMany = missing.length >= MASS_DELETE_MIN && missing.length * 3 > vaultEntries.length - confirmed.length;
+    const held = tooMany ? missing : missing.filter(([id]) => before.has(id));
+    this.held = held.map(([fileId, entry]) => ({ fileId, path: entry.path }));
+    this.state.held = held.length ? held.map(([id]) => id) : undefined;
+    report.heldDeletions = held.length;
+    if (tooMany) {
+      report.heldDiagnostic = `held ${missing.length} deletions: ${vaultEntries.length - confirmed.length} indexed, ${localFiles.length} files visible to Obsidian, ` +
         `${otherForm} matched in another Unicode form, ${onDisk} on disk but not indexed, ${missing.length} not on disk; ` +
         `missing by top folder: ${topFolders(missing.map(([, e]) => e.path))}`;
-      return;
     }
-    await this.commitDeletes(missing, report);
+    const leaving = tooMany ? confirmed : [...confirmed, ...missing.filter(([id]) => !before.has(id))];
+    await this.pushFolders(report, new Set(leaving.map(([id]) => id)));
+    if (report.interrupted || report.quotaBlocked || report.vaultFrozen) return;
+    await this.commitDeletes(leaving, report);
+    for (const id of this.confirmedDeletes) if (!goneIds.has(id) || !this.state.files[id]) this.confirmedDeletes.delete(id);
   }
 
   // Decides what, if anything, one local file needs: nothing (unchanged, too
@@ -1615,11 +2058,20 @@ export class SyncEngine {
     indexed: [string, IndexEntry] | undefined,
     read: () => Promise<ArrayBuffer>
   ): Promise<PushJob | null> {
-    if (size > MAX_FILE_SIZE) return null;
     const block = this.blocked.get(path);
-    if (block && block.size === size && block.mtime === mtime) return null;
+    if (block && block.size === size && block.mtime === mtime) {
+      if (Date.now() < (block.nextAt ?? Infinity)) return null;
+    } else if (block) {
+      this.blocked.delete(path); // it was about the file as it used to be
+    }
+    if (size > MAX_FILE_SIZE) {
+      this.blocked.set(path, { size, mtime, code: "file_too_large" });
+      return null;
+    }
     const [fileId, entry] = indexed ?? [crypto.randomUUID(), undefined];
     if (entry && entry.serverPath === undefined && entry.mtime === mtime && entry.size === size) return null;
+
+    if (config && this.isBusyFile(path)) return null;
 
     const bytes = await read();
     const localHash = await sha256Hex(bytes);
@@ -1632,6 +2084,16 @@ export class SyncEngine {
     // Unchanged with a serverPath: renamed, content untouched — moved on the
     // server by a commit with no blob, which keeps the one the file has.
     return { path, config, fileId, entry, mtime, size, localHash, bytes, rename: unchanged };
+  }
+
+  // Some plugins save their settings every time these arrive from another
+  // device (a "last opened" time, say), which sends them back, and so on all
+  // day. Such a file still syncs, just not in every cycle.
+  private isBusyFile(path: string): boolean {
+    const now = Date.now();
+    const recent = (this.configUploads.get(path) ?? []).filter((at) => now - at < 24 * 3_600_000);
+    this.configUploads.set(path, recent);
+    return recent.length >= BUSY_UPLOADS && now - recent[recent.length - 1] < BUSY_PAUSE_MS;
   }
 
   // Jobs are pushed a batch at a time rather than one file at a time, and a
@@ -1687,7 +2149,15 @@ export class SyncEngine {
 
     await pool(ready, PUSH_CONCURRENCY, async (item) => {
       try {
-        await this.api.putBlob(item.put_url, item.data);
+        try {
+          await this.api.putBlob(item.put_url, item.data);
+        } catch (e) {
+          if (!isExpiredLink(e)) throw e;
+          const [renewed] = await this.presignMany([item.data.byteLength]);
+          if ("err" in renewed) throw renewed.err;
+          item.blob_key = renewed.ok.blob_key;
+          await this.api.putBlob(renewed.ok.put_url, item.data);
+        }
         staged.push({
           job: item.job,
           payload: {
@@ -1728,9 +2198,10 @@ export class SyncEngine {
         // A server from before in-place renames insists on a blob: upload the
         // file under its new path instead — still one file with one history,
         // just not free.
-        if (!job.rename && !job.config && payload.ciphertext_hash && isInterruption(result.err)) {
+        if (!job.rename && !job.config && payload.ciphertext_hash && (isInterruption(result.err) || (result.err instanceof ApiError && result.err.status >= 500))) {
           this.unconfirmed.set(job.fileId, { hash: payload.ciphertext_hash, job });
         }
+        if (job.rename && isInterruption(result.err)) this.unconfirmedMoves.set(job.fileId, job.path);
         if (job.rename && result.err instanceof ApiError && result.err.code === "missing_parameter") {
           redo.push({ ...job, rename: false });
         } else {
@@ -1738,10 +2209,11 @@ export class SyncEngine {
         }
         continue;
       }
+      this.blocked.delete(job.path);
       if (job.rename) {
         const { serverPath: _pushed, ...rest } = job.entry!;
         this.updateEntry(job.fileId, { ...rest, version: result.ok.version, mtime: job.mtime, size: job.size });
-        run.report.renamed++;
+        note(run.report, "renamed", job.path, job.entry!.serverPath);
         continue;
       }
       this.updateEntry(job.fileId, {
@@ -1750,9 +2222,12 @@ export class SyncEngine {
         mtime: job.mtime, size: job.size,
         ...(job.entry?.serverSpelling ? { serverSpelling: job.entry.serverSpelling } : {}),
       });
-      if (job.config) await this.saveConfigBase(job.fileId, job.path, job.bytes);
+      if (job.config) {
+        this.configUploads.set(job.path, [...(this.configUploads.get(job.path) ?? []), Date.now()]);
+        await this.saveConfigBase(job.fileId, job.path, job.bytes);
+      }
       else await this.saveBase(job.fileId, job.path, job.bytes);
-      run.report.pushed++;
+      note(run.report, "pushed", job.path);
     }
     return redo;
   }
@@ -1790,6 +2265,11 @@ export class SyncEngine {
       this.blocked.set(job.path, { size: job.size, mtime: job.mtime, code: e.code });
       recordError(report, `skipped (${e.code}): ${job.path} — will retry once the file changes or you upgrade`, job.path, "push");
     } else {
+      if (e instanceof ApiError && e.status >= 400 && e.status < 500) {
+        const attempts = (this.blocked.get(job.path)?.attempts ?? 0) + 1;
+        const delay = Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** attempts);
+        this.blocked.set(job.path, { size: job.size, mtime: job.mtime, code: e.code, attempts, nextAt: Date.now() + delay });
+      }
       recordError(report, `push ${job.path}: ${e}`, job.path, "push");
     }
   }
@@ -1856,15 +2336,19 @@ export class SyncEngine {
         const [fileId, entry] = chunk[i];
         const result = results[i];
         if ("err" in result) {
-          if (isInterruption(result.err)) report.interrupted++;
-          else if (result.err instanceof ApiError && result.err.code === "vault_encrypting") report.vaultFrozen = true;
+          if (isInterruption(result.err)) {
+            report.interrupted++;
+            this.unconfirmedDeletes.add(fileId);
+          } else if (result.err instanceof ApiError && result.err.code === "vault_encrypting") report.vaultFrozen = true;
           else recordError(report, `delete ${entry.path}: ${result.err}`, entry.path, "push");
           continue;
         }
         delete this.state.files[fileId];
         await this.base.remove(fileId);
-        report.deletedRemote++;
+        note(report, "deletedRemote", entry.path);
       }
+      // No connection: the rest would only wait out a timeout each.
+      if (report.interrupted) return;
     }
   }
 
@@ -1885,14 +2369,48 @@ export class SyncEngine {
   // scoped to config entries so it can't touch vault files (and vice-versa,
   // guarded in push()).
   private async pushConfig(report: SyncReport): Promise<void> {
-    const files = await this.configStore.list();
+    await this.pushListed(report, await this.configStore.list(), (path) => this.configStore.owns(path));
+  }
+
+  // Pushes the hidden folders picked on this device, each against its own
+  // listing.
+  private async pushHidden(report: SyncReport): Promise<void> {
+    for (const folder of this.hidden) {
+      const mine = (path: string) => path.startsWith(folder + "/") && !this.skipsHidden(path);
+      let files: ConfigFile[];
+      try {
+        files = (await this.configStore.listHidden(folder)).filter((f) => mine(f.path));
+      } catch (e) {
+        // Unreadable says nothing about what was deleted: leave it all alone.
+        recordError(report, `push ${folder}: ${e}`, folder, "push");
+        continue;
+      }
+      if (!files.length) {
+        // The whole folder is gone or empty here. The app that owns it may be
+        // rebuilding it, or was removed from this device only, so nothing is
+        // deleted elsewhere: this device just forgets what it had.
+        for (const [id, entry] of Object.entries(this.state.files)) {
+          if (!mine(entry.path)) continue;
+          delete this.state.files[id];
+          await this.base.remove(id);
+        }
+        continue;
+      }
+      await this.pushListed(report, files, mine);
+      if (report.quotaBlocked || report.vaultFrozen) return;
+    }
+  }
+
+  // Uploads what changed among `files` and deletes remotely what is indexed
+  // but no longer there. `mine` tells which indexed paths the listing covers.
+  private async pushListed(report: SyncReport, files: ConfigFile[], mine: (path: string) => boolean): Promise<void> {
     const byPath = new Map<string, [string, IndexEntry]>();
     for (const [id, entry] of Object.entries(this.state.files)) {
-      if (this.configStore.owns(entry.path)) byPath.set(entry.path, [id, entry]);
+      if (mine(entry.path)) byPath.set(entry.path, [id, entry]);
     }
     const seen = new Set<string>(files.map((f) => f.path));
     for (const path of this.blocked.keys()) {
-      if (this.configStore.owns(path) && !seen.has(path)) this.blocked.delete(path);
+      if (mine(path) && !seen.has(path)) this.blocked.delete(path);
     }
 
     const run: PushRun = { report, jobs: [], bytes: 0, halted: false };
@@ -1908,9 +2426,26 @@ export class SyncEngine {
     await this.flush(run);
     if (run.halted) return; // over quota — stop, same as push()
 
-    // Config files indexed but no longer on disk were deleted locally.
-    const missing = [...byPath.values()].filter(([, entry]) => !seen.has(entry.path));
+    // Indexed but no longer on disk: deleted locally. Asked again, because
+    // another program may have been replacing the file during the listing.
+    const missing: [string, IndexEntry][] = [];
+    for (const item of byPath.values()) {
+      const { path } = item[1];
+      if (!seen.has(path) && !(await this.configStore.stat(path).catch(() => null))) missing.push(item);
+    }
     await this.commitDeletes(missing, report);
+  }
+
+  // Paths Obsidian's vault API neither lists nor writes: the config folder and
+  // every other hidden top-level folder, picked or not.
+  private viaAdapter(path: string): boolean {
+    return this.configStore.owns(path) || this.configStore.foreignConfig(path);
+  }
+
+  // In a hidden folder this device doesn't sync, or a file there that never is.
+  private skipsHidden(path: string): boolean {
+    if (!this.configStore.foreignConfig(path)) return false;
+    return !this.hidden.some((f) => path.startsWith(f + "/")) || neverSyncedHidden(path) || isExcluded(path, this.cb.excludes());
   }
 
   // ---- helpers ---------------------------------------------------------------
@@ -1935,6 +2470,252 @@ export class SyncEngine {
     if (file instanceof TFile) this.noteOwnChange(path, file.stat.mtime);
   }
 
+  // Only files are synced, so a folder moved or deleted on another device
+  // arrives as its files leaving, one by one, and would stay here as an empty
+  // shell. Takes away the ones this sync emptied, and the parents that leaves
+  // empty; a folder that was empty already is never touched. Asks the disk
+  // what is inside, as Obsidian doesn't see hidden files. To the trash, like
+  // synced deletions (adapter.rmdir refuses every folder on a computer unless
+  // told to take its contents along).
+  private async removeVacatedFolders(): Promise<void> {
+    const left: string[] = []; // tried again in the next cycle
+    for (const vacated of this.state.vacated ?? []) {
+      for (let dir = vacated; dir; dir = dirname(dir)) {
+        const folder = this.app.vault.getAbstractFileByPath(dir);
+        if (!(folder instanceof TFolder)) continue; // went with an earlier one
+        try {
+          if (this.isListedFolder(dir) || !(await this.isEmptyFolder(dir))) break;
+          this.noteOwnChange(dir, null);
+          await this.trash(folder);
+        } catch (e) {
+          if (!(e instanceof RetryLater)) console.warn("[obsync] couldn't remove an emptied folder:", e);
+          left.push(dir);
+          break;
+        }
+      }
+    }
+    this.state.vacated = left.length ? left : undefined;
+  }
+
+  // ---- folders ---------------------------------------------------------------
+
+  private isListedFolder(dir: string): boolean {
+    const key = folderKey(dir);
+    return this.state.folders?.listed.some((f) => folderKey(f) === key || folderKey(f).startsWith(key + "/")) ?? false;
+  }
+
+  private isNewFolderList(change: ChangeRecord): boolean {
+    const known = this.state.folders;
+    return !known || known.fileId !== change.file_id || change.version > known.version;
+  }
+
+  private async takeFolderList(change: ChangeRecord, blobs: Map<string, ArrayBuffer>): Promise<void> {
+    delete this.state.files[change.file_id]; // an encrypted copy of the vault starts out with it there
+    if (!this.isNewFolderList(change)) return;
+    const bytes = blobs.get(change.file_id);
+    if (!bytes) throw new RetryLater();
+    const listed = decodeFolders(await this.codec.decodeContent(bytes));
+    const state = (this.state.folders ??= { version: 0, listed: [], here: [] });
+    state.fileId = change.file_id;
+    state.version = change.version;
+    state.unreadable = listed === null || undefined;
+    if (!listed) return;
+    // No longer listed: deleted on another device. Removed here like a folder
+    // whose files left, so only once there is nothing in it.
+    const now = new Set(listed.map(folderKey));
+    for (const f of state.here) if (!now.has(folderKey(f))) this.markVacated(`${f}/`);
+    state.listed = listed;
+    state.here = state.here.filter((f) => now.has(folderKey(f)));
+  }
+
+  // Every folder on this device that may be synced, by key.
+  private foldersHere(): Map<string, string> {
+    const out = new Map<string, string>();
+    for (const f of this.app.vault.getAllLoadedFiles()) {
+      if (f instanceof TFolder && f.path && f.path !== "/" && this.folderSyncs(f.path)) out.set(folderKey(f.path), f.path);
+    }
+    return out;
+  }
+
+  private folderSyncs(path: string): boolean {
+    return !this.viaAdapter(path) && !isExcluded(`${path}/_`, this.cb.excludes()) && !this.unwritableReason(`${path}/_`);
+  }
+
+  private async makeListedFolders(): Promise<void> {
+    const state = this.state.folders;
+    if (!state || state.unreadable || state.searching) return;
+    const present = this.foldersHere();
+    const had = new Map(state.here.map((f) => [folderKey(f), f]));
+    for (const f of state.listed) {
+      const key = folderKey(f);
+      const now = present.get(key);
+      if (now === undefined) {
+        if (had.has(key) || !this.folderSyncs(f)) continue; // deleted here, or not for this device
+        await this.ensureFolder(`${f}/_`);
+        if (this.app.vault.getAbstractFileByPath(f) instanceof TFolder) had.set(key, f);
+      } else if (now !== f && now === had.get(key) && dirname(now) === dirname(f)) {
+        // Only its letter case changed, on another device. Phones refuse
+        // such a rename and keep theirs.
+        const folder = this.app.vault.getAbstractFileByPath(now);
+        try {
+          if (!folder || this.hasFiles(now)) continue; // goes along with its files
+          await this.app.vault.rename(folder, f);
+          this.noteOwnChange(now, null);
+          this.noteOwnChange(f, FOLDER_MADE);
+          had.set(key, f);
+        } catch { /* keeps its spelling */ }
+      } else if (!had.has(key)) {
+        had.set(key, now);
+      }
+    }
+    state.here = [...had.values()];
+  }
+
+  // A synced file somewhere below it.
+  private hasFiles(folder: string): boolean {
+    return Object.values(this.state.files).some((e) => e.path.startsWith(folder + "/"));
+  }
+
+  // Sends the folders made and deleted here. Before the files' deletions: a
+  // folder kept on purpose must be on the list by the time others see its
+  // last note go.
+  private async pushFolders(report: SyncReport, deleting: Set<string>): Promise<void> {
+    const state = this.state.folders;
+    // The first file of a vault marks its first sync on the server.
+    if (!this.state.foldersOk || !state || state.unreadable || state.searching || (!this.state.cursor && !Object.keys(this.state.files).length)) return;
+    const present = this.foldersHere();
+    const withContent = new Set<string>();
+    const addParents = (path: string) => {
+      for (let dir = dirname(path); dir && !withContent.has(dir); dir = dirname(dir)) withContent.add(dir);
+    };
+    for (const [id, e] of Object.entries(this.state.files)) if (!deleting.has(id)) addParents(folderKey(e.path));
+    for (const key of present.keys()) addParents(key);
+    const leaving = new Set((this.state.vacated ?? []).map(folderKey));
+    const empty = [...present].filter(([key]) => !withContent.has(key) && !leaving.has(key)).map(([, path]) => path);
+    const next = nextFolders(state, present, empty, this.held.length > 0);
+    const content = encodeFolders(next);
+    const onDisk = () => next.flatMap((f) => present.get(folderKey(f)) ?? []);
+    if (sameBytes(content, encodeFolders(state.listed))) {
+      if (!this.held.length) state.here = onDisk();
+      return;
+    }
+    try {
+      const data = await this.codec.encodeContent(content);
+      const [slot] = await this.presignMany([data.byteLength]);
+      if ("err" in slot) throw slot.err;
+      await this.api.putBlob(slot.ok.put_url, data);
+      const fileId = state.fileId ?? crypto.randomUUID();
+      const [result] = await this.commitMany([{
+        file_id: fileId, base_version: state.version,
+        encrypted_path: await this.codec.encodePath(FOLDERS_PATH),
+        path_token: await this.codec.pathToken(FOLDERS_PATH),
+        size: data.byteLength, ciphertext_hash: await sha256Hex(data), blob_key: slot.ok.blob_key,
+      }]);
+      if ("err" in result) throw result.err;
+      const here = this.held.length ? state.here : onDisk();
+      this.state.folders = { fileId, version: result.ok.version, listed: next, here };
+      await this.cb.saveState();
+    } catch (e) {
+      // Another device changed the list meanwhile: the next pull brings its
+      // version and the two are put together then.
+      if (e instanceof ApiError && (e.code === "version_conflict" || e.code === "path_taken")) return;
+      if (isInterruption(e)) report.interrupted++;
+      else if (e instanceof ApiError && e.code === "vault_encrypting") report.vaultFrozen = true;
+      else if (e instanceof ApiError && e.code === "quota_exceeded") report.quotaBlocked = true;
+      else recordError(report, `push folders: ${e}`, undefined, "push");
+    }
+  }
+
+  // The index is asked last, with nothing awaited after it: a note created
+  // while the disk was answering still counts.
+  private async isEmptyFolder(dir: string): Promise<boolean> {
+    const inside = await this.app.vault.adapter.list(dir);
+    if (inside.folders.length || inside.files.some((f) => !isSystemLitter(f))) return false;
+    return !this.app.vault.getAllLoadedFiles().some((f) => f.path.startsWith(dir + "/"));
+  }
+
+  private async sameContent(a: TFile, b: TFile): Promise<boolean> {
+    if (a.stat.size !== b.stat.size) return false;
+    const [x, y] = await Promise.all([a, b].map(async (f) => sha256Hex(await this.app.vault.readBinary(f))));
+    return x === y;
+  }
+
+  private markVacated(path: string): void {
+    const dir = dirname(path);
+    if (dir && !this.state.vacated?.includes(dir)) (this.state.vacated ??= []).push(dir);
+  }
+
+  // trashFile (not Vault.trash) respects the person's deletion preference.
+  // When the system's trash refuses it says so to them and returns false.
+  private async trash(file: TFile | TFolder): Promise<void> {
+    const done: unknown = await this.app.fileManager.trashFile(file);
+    if (done === false) throw new RetryLater();
+  }
+
+  // On disk although Obsidian doesn't list it: it hasn't noticed the file
+  // yet. Neither moved nor deleted here, so nothing may be concluded from its
+  // absence. (A file listed under another spelling of the name is not this.)
+  private async unlisted(path: string): Promise<boolean> {
+    if (!(await this.app.vault.adapter.exists(path).catch(() => false))) return false;
+    const same = foldCase(path.normalize("NFC"));
+    return !this.app.vault.getFiles().some((f) => foldCase(f.path.normalize("NFC")) === same);
+  }
+
+  // ---- writes that may be cut off --------------------------------------------
+
+  private async loadApplying(): Promise<void> {
+    if (this.applyingLoaded) return;
+    const stored = await this.base.read(APPLYING);
+    try {
+      if (stored) this.applying = new Map(JSON.parse(new TextDecoder().decode(stored)) as [string, string][]);
+    } catch { /* torn itself: nothing to go by */ }
+    this.applyingLoaded = true;
+  }
+
+  // Once for a whole slice, not per file: it's a write of its own.
+  private async markApplying(changes: ChangeRecord[], blobs: Map<string, ArrayBuffer>): Promise<void> {
+    for (const change of changes) {
+      if (!blobs.has(change.file_id)) continue;
+      try {
+        const path = normalizePath(await this.codec.decodePath(change.encrypted_path));
+        const own = this.state.files[change.file_id]?.path;
+        for (const p of new Set([path, own ?? path])) if (!this.viaAdapter(p)) this.applying.set(p, change.file_id);
+      } catch { /* unreadable: reported when it's applied */ }
+    }
+    if (this.applying.size) await this.saveApplying();
+  }
+
+  // Forgets the ones that made it; what's parked may still be half-written.
+  private async settleApplying(): Promise<void> {
+    if (!this.applying.size) return;
+    for (const [path, id] of this.applying) if (!this.state.pending?.[id]) this.applying.delete(path);
+    if (this.applying.size) await this.saveApplying();
+    else await this.base.remove(APPLYING);
+  }
+
+  private saveApplying(): Promise<void> {
+    return this.base.write(APPLYING, new TextEncoder().encode(JSON.stringify([...this.applying])).buffer as ArrayBuffer);
+  }
+
+  // A merge can't be worked out again from a half-written result: keep the
+  // whole of it until the index knows about it. Tagged with the remote
+  // version it merged, so that a later one starts afresh.
+  private async writeMerged(change: ChangeRecord, path: string, bytes: ArrayBuffer): Promise<void> {
+    const tag = new TextEncoder().encode(`${change.version}\n`);
+    const kept = new Uint8Array(tag.length + bytes.byteLength);
+    kept.set(tag);
+    kept.set(new Uint8Array(bytes), tag.length);
+    await this.base.write(MERGED + change.file_id, kept.buffer);
+    await this.writeLocal(path, bytes);
+  }
+
+  private async keptMerge(change: ChangeRecord): Promise<ArrayBuffer | null> {
+    const kept = await this.base.read(MERGED + change.file_id);
+    if (!kept) return null;
+    const tag = new TextEncoder().encode(`${change.version}\n`);
+    return startsWithBytes(kept, tag) ? kept.slice(tag.length) : null;
+  }
+
   private async ensureFolder(path: string): Promise<void> {
     const dir = dirname(path);
     if (!dir) return;
@@ -1945,6 +2726,7 @@ export class SyncEngine {
       if (!this.app.vault.getAbstractFileByPath(current)) {
         try {
           await this.app.vault.createFolder(current);
+          this.noteOwnChange(current, FOLDER_MADE);
         } catch {
           // raced with another create; fine
         }

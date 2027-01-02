@@ -61,6 +61,19 @@ export interface CommitPayload {
   deleted?: boolean;
 }
 
+// What a file held until superseded_at, when it was replaced or deleted.
+export interface FileVersion {
+  id: number;
+  size: number;
+  superseded_at: string;
+  ciphertext_hash: string | null; // null for versions from before 2027
+}
+
+export interface DeletedVersion extends FileVersion {
+  file_id: string;
+  encrypted_path: string;
+}
+
 export interface VaultDeletionPreview {
   name: string;
   files: number;
@@ -180,7 +193,7 @@ export type PublishCommitResult =
 // Announced on every authenticated request so the server knows what this
 // plugin can receive. 2: handles a change that moves a file and alters its
 // content at once — what makes in-place renames safe to send to it.
-export const SYNC_PROTOCOL = "2";
+export const SYNC_PROTOCOL = "3";
 
 const REQUEST_TIMEOUT_MS = 10_000;
 // A batch is up to batch_limit files' worth of work for the server (it checks
@@ -261,6 +274,13 @@ export function isInterruption(e: unknown): boolean {
   return isConnectionLoss(e);
 }
 
+// A transfer link is only good for a quarter of an hour. When the device sleeps
+// between getting one and using it, or a long queue of big files gets to it
+// late, storage answers 403. Nothing is wrong with the file: a new link works.
+export function isExpiredLink(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 403 && (e.code === "blob_get_failed" || e.code === "blob_put_failed");
+}
+
 export function withTimeout<T>(promise: Promise<T>, ms: number, label = ""): Promise<T> {
   return new Promise((resolve, reject) => {
     const timer = window.setTimeout(
@@ -329,7 +349,8 @@ export class ApiClient {
     return this.req("POST", "/v1/installs", payload, false, 5_000);
   }
 
-  config(): Promise<{ telegram_bot: string | null; telegram_login: boolean }> {
+  // plugin_version: the newest release, from servers that say.
+  config(): Promise<{ telegram_bot: string | null; telegram_login: boolean; plugin_version?: string }> {
     return this.req("GET", "/v1/config", undefined, false);
   }
 
@@ -343,6 +364,20 @@ export class ApiClient {
 
   verifyTelegram(code: string, deviceName: string): Promise<{ token: string; email: string | null; identity: string }> {
     return this.req("POST", "/v1/auth/telegram/verify", { code, device_name: deviceName }, false);
+  }
+
+  // A one-time link that connects another device (see devicelink.ts), what
+  // one leads to, and using it.
+  createDeviceLink(vaultId: string): Promise<{ link_token: string; expires_in: number }> {
+    return this.req("POST", `/v1/vaults/${vaultId}/device_link`, {});
+  }
+
+  previewDeviceLink(token: string): Promise<{ identity: string; vault: VaultInfo }> {
+    return this.req("POST", "/v1/auth/link/preview", { link_token: token }, false);
+  }
+
+  redeemDeviceLink(token: string, deviceName: string): Promise<{ token: string; email: string | null; identity: string; vault: VaultInfo }> {
+    return this.req("POST", "/v1/auth/link", { link_token: token, device_name: deviceName }, false);
   }
 
   // Ends this device's login on the server, which frees its device slot.
@@ -423,6 +458,20 @@ export class ApiClient {
     return this.req("POST", `/v1/vaults/${vaultId}/downloads`, { file_ids: fileIds });
   }
 
+  // Earlier contents of a file, newest first, and the last content of every
+  // deleted one. `before`: the last id of the previous page.
+  fileVersions(vaultId: string, fileId: string, before?: number): Promise<{ versions: FileVersion[]; has_more: boolean }> {
+    return this.req("GET", `/v1/vaults/${vaultId}/versions?file_id=${encodeURIComponent(fileId)}${before ? `&before=${before}` : ""}`);
+  }
+
+  deletedFiles(vaultId: string, before?: number): Promise<{ versions: DeletedVersion[]; has_more: boolean }> {
+    return this.req("GET", `/v1/vaults/${vaultId}/deleted_files${before ? `?before=${before}` : ""}`);
+  }
+
+  versionDownload(vaultId: string, id: number): Promise<{ get_url: string }> {
+    return this.req("POST", `/v1/vaults/${vaultId}/versions/${id}/download`, {});
+  }
+
   // The server names a site by its own address, obsyncian.com. Someone using
   // the ru.obsyncian.com mirror can't open that one, so links shown, copied
   // and opened in the plugin use the address of the server in use.
@@ -462,6 +511,12 @@ export class ApiClient {
 
   reportError(payload: { message: string; context: string; plugin_version: string; platform: string; problems?: unknown[] }): Promise<void> {
     return this.req("POST", "/v1/errors", payload);
+  }
+
+  // How many deletions this device is holding back (0: none any more), so the
+  // server can tell the person if they aren't looking at this device.
+  reportHeldDeletions(count: number): Promise<void> {
+    return this.req("PUT", "/v1/held_deletions", { count });
   }
 
   // Blob transfers go straight to R2, not through the API server. requestUrl,

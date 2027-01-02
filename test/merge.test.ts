@@ -62,11 +62,11 @@ describe("merge3Markers", () => {
 });
 
 describe("isMergeablePath", () => {
-  it("accepts md/txt case-insensitively, rejects everything else", () => {
+  it("accepts md, txt and canvas case-insensitively, rejects everything else", () => {
     expect(isMergeablePath("Notes/Idea.md")).toBe(true);
     expect(isMergeablePath("Notes/IDEA.MD")).toBe(true);
     expect(isMergeablePath("todo.txt")).toBe(true);
-    expect(isMergeablePath("Board.canvas")).toBe(false);
+    expect(isMergeablePath("Board.canvas")).toBe(true);
     expect(isMergeablePath("Image.png")).toBe(false);
     expect(isMergeablePath("no-extension")).toBe(false);
   });
@@ -186,7 +186,44 @@ describe("mergeJson", () => {
     expect(mergeJson('{\n  "theme": "x",\n  "size": 1\n}', '{\n  "theme": "x",\n  "size": 1\n}', remote)).toBe(remote);
   });
 
-  it("gives up on anything that isn't a JSON object", () => {
+  const merged = (base: unknown, local: unknown, remote: unknown) =>
+    JSON.parse(mergeJson(base === null ? null : j(base), j(local), j(remote))!) as unknown;
+
+  it("keeps the bookmarks added on both devices, inside a group too", () => {
+    const file = (ctime: number) => ({ type: "file", ctime, path: `${ctime}.md` });
+    const group = (...items: unknown[]) => ({ type: "group", ctime: 1, title: "G", items });
+    expect(merged({ items: [file(2)] }, { items: [file(2), file(3)] }, { items: [file(2), file(4)] }))
+      .toEqual({ items: [file(2), file(4), file(3)] });
+    expect(merged({ items: [group(file(2))] }, { items: [group(file(2), file(3))] }, { items: [group(file(2), file(4))] }))
+      .toEqual({ items: [group(file(2), file(4), file(3))] });
+  });
+
+  it("drops what either side removed from a list, unless the other changed it", () => {
+    expect(merged({ l: ["a", "b", "c"] }, { l: ["b", "c", "new"] }, { l: ["a", "b"] })).toEqual({ l: ["b", "new"] });
+    expect(merged({ l: [{ id: "x", v: 1 }, { id: "y" }] }, { l: [{ id: "y" }, { id: "z" }] }, { l: [{ id: "x", v: 2 }, { id: "y" }] }))
+      .toEqual({ l: [{ id: "x", v: 2 }, { id: "y" }, { id: "z" }] });
+  });
+
+  it("merges edits to different fields of the same entry", () => {
+    expect(merged({ l: [{ id: "x", a: 1, b: 1 }] }, { l: [{ id: "x", a: 2, b: 1 }] }, { l: [{ id: "x", a: 1, b: 2 }] }))
+      .toEqual({ l: [{ id: "x", a: 2, b: 2 }] });
+  });
+
+  it("never mixes an array that is one value: the remote's stays whole", () => {
+    expect(merged({ rgb: [1, 2, 3] }, { rgb: [9, 2, 3] }, { rgb: [1, 2, 8] })).toEqual({ rgb: [1, 2, 8] });
+    expect(merged({ sort: ["name", "asc"] }, { sort: ["name", "desc"] }, { sort: ["date", "asc"] })).toEqual({ sort: ["date", "asc"] });
+    expect(merged(null, { sort: ["name", "desc"] }, { sort: ["name", "asc"] })).toEqual({ sort: ["name", "asc"] });
+    expect(merged({ l: ["a"] }, { l: ["a", "a"] }, { l: ["a", "b"] })).toEqual({ l: ["a", "b"] });
+  });
+
+  it("merges a file that is a list itself (community-plugins.json)", () => {
+    expect(merged(["x", "off"], ["x", "off", "here"], ["x", "there"])).toEqual(["x", "there", "here"]);
+    expect(merged(null, ["x", "here"], ["x", "there"])).toEqual(["x", "there", "here"]);
+    expect(mergeJson('[\n  "x"\n]', '[\n  "x"\n]', '[\n  "x",\n  "y"\n]')).toBe('[\n  "x",\n  "y"\n]');
+  });
+
+  it("gives up on anything that isn't two objects or two lists", () => {
+    expect(mergeJson(null, "[1]", "[2]")).toBeNull();
     expect(mergeJson(null, "[1]", "{}")).toBeNull();
     expect(mergeJson(null, "{", "{}")).toBeNull();
   });

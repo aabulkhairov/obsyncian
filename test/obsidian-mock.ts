@@ -90,7 +90,7 @@ export class FakeApp {
   vault: FakeVault;
   fileManager: {
     renameFile: (file: TFile, newPath: string) => Promise<void>;
-    trashFile: (file: TFile) => Promise<void>;
+    trashFile: (file: TFile | TFolder) => Promise<void>;
   };
 
   constructor() {
@@ -99,7 +99,7 @@ export class FakeApp {
       // Real Obsidian opens a dialog here, or rewrites links in other notes: the
       // sync must never ask it to.
       renameFile: async (file: TFile) => { throw new Error(`fileManager.renameFile(${file.path}): the sync must use vault.rename`); },
-      trashFile: async (file: TFile) => this.vault.trash(file, true),
+      trashFile: async (file: TFile | TFolder) => this.vault.trash(file, true),
     };
   }
 }
@@ -119,7 +119,16 @@ export class FakeVault {
   // a file whose name differs from an indexed one only in letter case is
   // still refused with "File already exists.".
   createFoldsCase = false;
-  adapter = { exists: async (path: string) => this.onDisk(path) };
+  adapter = {
+    exists: async (path: string) => this.onDisk(path),
+    list: async (path: string) => {
+      const inside = (p: string) => p.startsWith(path + "/");
+      return {
+        files: [...this.files.keys(), ...this.unindexed].filter(inside),
+        folders: this.getAllLoadedFiles().filter((f) => f instanceof TFolder && inside(f.path)).map((f) => f.path),
+      };
+    },
+  };
   private handles = new Map<string, TFile>();
 
   getAbstractFileByPath(path: string): TFile | TFolder | null {
@@ -133,7 +142,7 @@ export class FakeVault {
       handle.stat = { mtime: stored.mtime, size: stored.bytes.byteLength, ctime: handle.stat.ctime };
       return handle;
     }
-    if (this.folders.has(path)) return new TFolder(path);
+    if (this.folders.has(path) || [...this.files.keys()].some((p) => p.startsWith(path + "/"))) return new TFolder(path);
     return null;
   }
 
@@ -171,11 +180,36 @@ export class FakeVault {
     this.files.set(file.path, { bytes: new Uint8Array(data.slice(0)), mtime: tick() });
   }
 
-  async rename(file: TFile, newPath: string): Promise<void> {
+  // Android's storage refuses to rename a file to the same name in other
+  // letter case: "Destination file already exists!".
+  renameRefusesCaseChange = false;
+
+  async rename(file: TFile | TFolder, newPath: string): Promise<void> {
+    if (this.renameRefusesCaseChange && file.path !== newPath && file.path.toLowerCase() === newPath.toLowerCase()) {
+      throw new Error("Destination file already exists!");
+    }
+    const dir = (p: string) => p.split("/").slice(0, -1).join("/");
+    if (file instanceof TFolder) {
+      if (this.folders.delete(file.path)) this.folders.add(newPath);
+      for (const p of [...this.files.keys()]) if (p.startsWith(file.path + "/")) this._rename(p, newPath + p.slice(file.path.length), true);
+      return;
+    }
+    // Real storage that ignores case moves the file but leaves the folder's
+    // own name as it was, while Obsidian's index says otherwise.
+    const from = dir(file.path), to = dir(newPath);
+    if (this.caseInsensitive && from !== to && from.toLowerCase() === to.toLowerCase()) {
+      throw new Error(`rename: ${file.path} -> ${newPath} doesn't change the folder's name on disk`);
+    }
+    if (this.files.has(newPath)) throw new Error("Destination file already exists!");
     this._rename(file.path, newPath);
   }
 
-  async trash(file: TFile, _system: boolean): Promise<void> {
+  async trash(file: TFile | TFolder, _system: boolean): Promise<void> {
+    if (file instanceof TFolder) { // with everything in it, like the real one
+      const inside = (p: string) => p === file.path || p.startsWith(file.path + "/");
+      for (const set of [this.files, this.folders, this.unindexed]) for (const p of [...set.keys()]) if (inside(p)) set.delete(p);
+      return;
+    }
     this.files.delete(file.path);
     this.handles.delete(file.path);
   }
@@ -212,12 +246,12 @@ export class FakeVault {
     this.handles.delete(path);
   }
 
-  _rename(from: string, to: string): void {
+  _rename(from: string, to: string, keepMtime = false): void {
     const stored = this.files.get(from);
     if (!stored) throw new Error(`rename: no such file ${from}`);
     this.files.delete(from);
     this.handles.delete(from);
-    this.files.set(to, { ...stored, mtime: tick() });
+    this.files.set(to, { ...stored, mtime: keepMtime ? stored.mtime : tick() });
   }
 
   snapshot(): Record<string, string> {

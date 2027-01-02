@@ -1,6 +1,6 @@
 {
   "name": "obsync",
-  "version": "1.0.66",
+  "version": "1.0.74",
   "description": "Affordable end-to-end encrypted vault sync for Obsidian",
   "main": "main.js",
   "scripts": {
@@ -26,6 +26,7 @@
   },
   "dependencies": {
     "lz-string": "^1.5.0",
-    "node-diff3": "^3.2.1"
+    "node-diff3": "^3.2.1",
+    "qrcode-generator": "^2.0.4"
   }
 }

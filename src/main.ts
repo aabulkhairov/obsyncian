@@ -1,18 +1,24 @@
 import { Notice, Platform, Plugin, TFile, debounce } from "obsidian";
-import { ApiClient, ApiError } from "./api";
+import { ApiClient, ApiError, vaultLabel } from "./api";
+import { StateBackup } from "./backup";
 import { AdapterBaseStore } from "./basestore";
 import { AdapterConfigStore } from "./configstore";
 import { Codec, PlainCodec } from "./codec";
 import { CryptoCodec, WrongPassphraseError, unlock } from "./crypto";
-import { DEFAULT_SETTINGS, ObsyncSettings, locationFromUrl, ObsyncSettingTab, SECOND_SYNC_TEXT, SECOND_SYNC_TITLE, clampSyncInterval, installIdOf, stateWrittenElsewhere, syncExcludes } from "./settings";
+import { DEFAULT_SETTINGS, ObsyncSettings, locationFromUrl, ObsyncSettingTab, SECOND_SYNC_TEXT, SECOND_SYNC_TITLE, clampSyncInterval, deviceNameOf, installIdOf, stateWrittenElsewhere, syncExcludes } from "./settings";
 import { redactPaths } from "./util";
 import { PassphraseGate } from "./passphrase";
 import { summarize, type ProblemSummary } from "./diagnose";
 import { errorText, t, tn } from "./i18n";
 import { ChangeSignal, LocalChanges } from "./signal";
 import { hostOf, noteConnectivity } from "./connectivity";
-import { SyncEngine, SyncReport, SyncState, adoptVaultState, emptySyncState } from "./sync";
+import { FOLDER_MADE, SyncEngine, SyncReport, SyncState, adoptVaultState, emptySyncState } from "./sync";
+import { HeldDeletionsModal, SyncHistoryModal, heldNotice } from "./historyview";
+import { AcceptLinkModal, CONNECT_ACTION, isLinkToken } from "./devicelink";
+import { SyncJournal } from "./journal";
 import { VaultEncryption } from "./encrypt";
+import { FileVersions } from "./versions";
+import { VersionsModal } from "./versionsview";
 import { ObsyncStatusView, VIEW_TYPE_OBSYNC } from "./view";
 import { PUBLISH_ICON, PublishPanelView, VIEW_TYPE_PUBLISH } from "./publishpanel";
 import { registerWhiteboardPaste } from "./whiteboardpaste";
@@ -36,6 +42,8 @@ const PENDING_BACKOFF_BASE_MS = 2_000;
 const PENDING_BACKOFF_MAX_MS = 60_000;
 const WAKE_SYNC_AFTER_MS = 60_000;
 const PLAN_CHECK_EVERY_MS = 15 * 60_000;
+const UPDATE_CHECK_EVERY_MS = 6 * 3_600_000;
+const UPDATE_GRACE_MS = 24 * 3_600_000;
 const LAST_SYNC_SAVE_EVERY_MS = 10 * 60_000;
 
 // Thrown when the vault is encrypted and no passphrase is stored on this device.
@@ -64,6 +72,11 @@ export default class ObsyncPlugin extends Plugin {
   // Held-deletion count the user was last told about, so the 5-minute timer
   // doesn't repeat the same notice every cycle while they decide.
   private heldDeletionsNotified = 0;
+  private heldNotice: Notice | null = null;
+  journal!: SyncJournal;
+  versions!: FileVersions;
+  private backup!: StateBackup<PersistedData>;
+  private pluginDir = "";
   private frozenNotified = false;
   private signal!: ChangeSignal;
   // Highest revision the server has announced that we haven't acted on.
@@ -78,6 +91,8 @@ export default class ObsyncPlugin extends Plugin {
   private lastSavedSyncAt = 0;
 
   async onload() {
+    this.pluginDir = this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`;
+    this.backup = new StateBackup(this.app.vault.adapter, this.pluginDir);
     await this.loadPersisted();
 
     this.api = new ApiClient(
@@ -94,7 +109,7 @@ export default class ObsyncPlugin extends Plugin {
     );
     void this.reportInstallOnce();
     const configDir = this.app.vault.configDir;
-    const pluginDir = this.manifest.dir ?? `${configDir}/plugins/${this.manifest.id}`;
+    const { pluginDir } = this;
     this.baseStore = new AdapterBaseStore(this.app.vault.adapter, `${pluginDir}/base`);
     // Never sync: the plugin's own folder (its data.json holds THIS device's
     // apiToken/passphrase, and each device has a distinct token — syncing it
@@ -105,6 +120,8 @@ export default class ObsyncPlugin extends Plugin {
       `${configDir}/workspace.json`,
       `${configDir}/workspace-mobile.json`,
     ];
+    this.journal = new SyncJournal(this.app.vault.adapter, `${pluginDir}/history.json`);
+    await this.journal.load();
     this.configStore = new AdapterConfigStore(this.app.vault.adapter, configDir, configExcludes);
     this.engine = new SyncEngine(
       this.app,
@@ -117,11 +134,23 @@ export default class ObsyncPlugin extends Plugin {
       {
         onStatus: (text) => this.setStatus(text),
         saveState: () => this.savePersisted(),
+        recordChanges: (changes) => this.journal.record(Date.now(), changes),
         excludes: () => syncExcludes(this.settings),
         syncConfig: () => this.settings.syncPlugins,
+        hiddenFolders: () => this.settings.hiddenFolders,
         conflictMode: () => this.settings.conflictResolution,
       }
     );
+
+    this.versions = new FileVersions({
+      app: this.app,
+      api: this.api,
+      configStore: this.configStore,
+      vaultId: () => this.settings.vaultId,
+      state: () => this.syncState,
+      codec: () => this.resolveCodec(),
+      sync: () => this.syncNow(true),
+    });
 
     // Server-pushed "the vault changed": pull now rather than at the next
     // interval tick. Wait a moment first — a device pushing a batch commits
@@ -133,8 +162,8 @@ export default class ObsyncPlugin extends Plugin {
       }
       const revision = this.signalledRevision;
       this.signalledRevision = 0;
-      // Our own commit echoed back, or something a pull has already covered.
-      if (this.engine.isOwnRevision(revision) || revision <= this.syncState.cursor) return;
+      // Our own commits echoed back, or something a pull has already covered.
+      if (this.engine.onlyOwnSince(revision)) return;
       void this.syncNow(true);
     }, 1_000, true);
     this.signal = new ChangeSignal({
@@ -166,6 +195,8 @@ export default class ObsyncPlugin extends Plugin {
       syncAfter: () => void this.syncNow(true),
     });
 
+    this.register(() => this.hideHeldNotice());
+
     this.statusBarEl = this.addStatusBarItem();
     this.setStatus(this.settings.paused ? t("paused") : t("idle"));
 
@@ -173,6 +204,7 @@ export default class ObsyncPlugin extends Plugin {
 
     this.registerView(VIEW_TYPE_OBSYNC, (leaf) => new ObsyncStatusView(leaf, this));
     this.addRibbonIcon("refresh-cw", t("Syncian sync status"), () => this.activateView());
+    this.addCommand({ id: "open-settings", name: t("Open settings"), callback: () => this.openSettings() });
     this.addCommand({ id: "open-status", name: t("Open sync status"), callback: () => this.activateView() });
 
     // Publish gets its own ribbon button and side panel. Hidden until the
@@ -193,6 +225,34 @@ export default class ObsyncPlugin extends Plugin {
     registerWhiteboardPaste(this);
 
     this.addCommand({ id: "sync-now", name: t("Sync now"), callback: () => this.syncNow() });
+    this.addCommand({ id: "sync-history", name: t("Open sync history"), callback: () => new SyncHistoryModal(this).open() });
+    // Both need the vault readable: a passphrase still missing has its own place.
+    const canRestore = () => this.connected && !this.settings.needsPassphrase && !this.settings.encryption;
+    this.addCommand({
+      id: "file-versions",
+      name: t("Show earlier versions of this file"),
+      checkCallback: (checking) => {
+        const file = this.app.workspace.getActiveFile();
+        if (!file || !canRestore() || !this.versions.fileId(file.path)) return false;
+        if (!checking) new VersionsModal(this, file.path).open();
+        return true;
+      },
+    });
+    this.addCommand({
+      id: "deleted-files",
+      name: t("Open deleted files"),
+      checkCallback: (checking) => {
+        if (!canRestore()) return false;
+        if (!checking) new VersionsModal(this, null).open();
+        return true;
+      },
+    });
+    this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
+      if (!(file instanceof TFile) || !canRestore() || !this.versions.fileId(file.path)) return;
+      menu.addItem((item) => item.setTitle(t("Earlier versions")).setIcon("history").onClick(() => new VersionsModal(this, file.path).open()));
+    }));
+    this.registerObsidianProtocolHandler(CONNECT_ACTION, ({ token }) => this.openLink(token));
+    this.addCommand({ id: "held-deletions", name: t("Show held deletions"), callback: () => new HeldDeletionsModal(this).open() });
     this.addCommand({ id: "confirm-deletions", name: t("Confirm held deletions"), callback: () => this.resolveHeldDeletions("delete") });
     this.addCommand({ id: "restore-missing", name: t("Restore missing files from the server"), callback: () => this.resolveHeldDeletions("restore") });
     this.addCommand({ id: "toggle-pause", name: t("Pause/resume sync"), callback: () => this.togglePause() });
@@ -222,8 +282,7 @@ export default class ObsyncPlugin extends Plugin {
       if (this.settings.encryption) void this.resumeEncryption();
       else void this.syncNow(true);
       this.registerEvent(this.app.vault.on("create", (file) => {
-        if (!(file instanceof TFile)) return; // an empty folder is nothing to sync
-        changes.note(file.path, file.stat.mtime);
+        changes.note(file.path, file instanceof TFile ? file.stat.mtime : FOLDER_MADE);
         scheduleSync();
       }));
       this.registerEvent(this.app.vault.on("modify", (file) => {
@@ -231,8 +290,7 @@ export default class ObsyncPlugin extends Plugin {
         scheduleSync();
       }));
       this.registerEvent(this.app.vault.on("delete", (file) => {
-        if (file instanceof TFile) changes.note(file.path, null);
-        else changes.noteUnknown();
+        changes.note(file.path, null); // a folder too: sync removes emptied ones itself
         scheduleSync();
       }));
       this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
@@ -240,7 +298,8 @@ export default class ObsyncPlugin extends Plugin {
           changes.note(oldPath, null);
           changes.note(file.path, file.stat.mtime);
         } else {
-          changes.noteUnknown();
+          changes.note(oldPath, null);
+          changes.note(file.path, FOLDER_MADE);
         }
         scheduleSync();
       }));
@@ -254,6 +313,8 @@ export default class ObsyncPlugin extends Plugin {
       // Paused for lack of a plan: look every so often whether one has been
       // bought, and carry on by itself — not only after "Sync now".
       this.registerInterval(window.setInterval(() => void this.resumeIfPaid(), PLAN_CHECK_EVERY_MS));
+      void this.checkForUpdate();
+      this.registerInterval(window.setInterval(() => void this.checkForUpdate(), UPDATE_CHECK_EVERY_MS));
       this.registerDomEvent(document, "visibilitychange", () => {
         if (document.visibilityState !== "visible") return;
         const unfinished = this.lastReport?.interrupted || this.lastReport?.offline;
@@ -261,6 +322,41 @@ export default class ObsyncPlugin extends Plugin {
         if (unfinished || stale) void this.syncNow(true);
       });
     });
+  }
+
+  // obsidian://syncian-connect, from the page behind another device's QR code.
+  private openLink(token: unknown): void {
+    if (this.connected) {
+      new Notice(`Syncian: ${t("this device already syncs \"{name}\". To connect it to another vault, unlink it first in Settings → Syncian.", { name: this.settings.vaultName })}`, 10_000);
+    } else if (isLinkToken(token)) {
+      new AcceptLinkModal(this, token).open();
+    } else {
+      new Notice(`Syncian: ${t("this link is incomplete. Scan the code again.")}`);
+    }
+  }
+
+  // Called once the person agreed (AcceptLinkModal), with the passphrase
+  // already checked against the vault, or null for one without encryption.
+  async connectByLink(token: string, passphrase: string | null): Promise<void> {
+    const s = this.settings;
+    const { token: apiToken, email, identity, vault } = await this.api.redeemDeviceLink(token, deviceNameOf(this.app));
+    s.apiToken = apiToken;
+    s.identity = identity;
+    if (email) s.email = email;
+    s.vaultId = String(vault.id);
+    s.vaultName = vaultLabel(vault);
+    s.vaultKeyCheck = vault.key_check ?? "";
+    if (passphrase !== null) s.passphrase = passphrase;
+    s.needsPassphrase = false;
+    s.paymentBlocked = false;
+    await this.adoptVault(s.vaultId);
+    this.invalidateCodec();
+    await this.savePersisted();
+    new Notice(`Syncian: ${t("connected to \"{name}\" — syncing.", { name: s.vaultName })}`);
+    this.refreshViews();
+    await this.activateView();
+    void this.checkPublishAvailable();
+    void this.syncNow(true);
   }
 
   get connected(): boolean {
@@ -422,16 +518,14 @@ export default class ObsyncPlugin extends Plugin {
       } else if (report) {
         this.frozenNotified = false;
       }
-      const held = report?.heldDeletions ?? 0;
-      if (held && (!quiet || held !== this.heldDeletionsNotified)) {
-        new Notice(
-          `Syncian: ${tn("{n} synced file is missing from this device.|{n} synced files are missing from this device.", held)} ` +
-          t("Nothing was deleted on the server. If you deleted them on purpose, run “Confirm held deletions”; to get them back, run “Restore missing files from the server” (command palette or the Syncian sidebar)."),
-          15_000
-        );
+      const held = this.engine.held.length;
+      if (!held || !quiet || held !== this.heldDeletionsNotified) {
+        this.hideHeldNotice();
+        if (held) this.heldNotice = heldNotice(this);
       }
+      this.reportHeld(held);
       if (held && held !== this.heldDeletionsNotified && report?.heldDiagnostic) this.reportError("sync", report.heldDiagnostic);
-      if (report) this.heldDeletionsNotified = held;
+      this.heldDeletionsNotified = held;
       if (report?.quotaBlocked) {
         if (!this.settings.quotaBlocked) {
           this.settings.quotaBlocked = true;
@@ -460,7 +554,7 @@ export default class ObsyncPlugin extends Plugin {
       }
       this.pendingSyncErrorStreak++;
       console.error("[obsync] sync failed:", e);
-      this.lastReport = { pulled: 0, pushed: 0, deletedLocal: 0, deletedRemote: 0, conflicts: 0, merged: 0, renamed: 0, errors: [String(e)], reportable: [String(e)], problems: [], configApplied: 0, deferred: [], unwritablePaths: [], caseClashes: [], quotaBlocked: false, paymentRequired: false, vaultGone: false, heldDeletions: 0, interrupted: 0, offline: false, signedOut: false, vaultFrozen: false, vaultReplaced: null };
+      this.lastReport = { pulled: 0, pushed: 0, deletedLocal: 0, deletedRemote: 0, conflicts: 0, merged: 0, renamed: 0, changes: [], errors: [String(e)], reportable: [String(e)], problems: [], configApplied: 0, deferred: [], unwritablePaths: [], caseClashes: [], quotaBlocked: false, paymentRequired: false, vaultGone: false, heldDeletions: 0, interrupted: 0, offline: false, signedOut: false, vaultFrozen: false, vaultReplaced: null };
       this.lastReportAt = Date.now();
       // The first frames say where an unexpected failure (a TypeError, not
       // a refusal from the server) came from; file names never appear in them.
@@ -518,6 +612,52 @@ export default class ObsyncPlugin extends Plugin {
   resolveHeldDeletions(decision: "delete" | "restore") {
     this.engine.resolveHeldDeletions(decision);
     void this.syncNow();
+  }
+
+  // A newer release, once it has been out for a day (the directory takes a
+  // while to offer it). Obsidian never updates plugins by itself, and fixes
+  // only help those who have them.
+  newerVersion: string | null = null;
+
+  private async checkForUpdate(): Promise<void> {
+    const key = "syncian-update-seen";
+    try {
+      const latest = (await this.api.config()).plugin_version;
+      if (!latest || compareVersions(latest, this.manifest.version) <= 0) {
+        this.newerVersion = null;
+        return;
+      }
+      const seen = this.app.loadLocalStorage(key) as { version: string; at: number; told?: boolean } | null;
+      if (seen?.version !== latest) {
+        this.app.saveLocalStorage(key, { version: latest, at: Date.now() });
+        return;
+      }
+      if (Date.now() - seen.at < UPDATE_GRACE_MS) return;
+      this.newerVersion = latest;
+      this.refreshViews();
+      if (seen.told) return;
+      this.app.saveLocalStorage(key, { ...seen, told: true });
+      new Notice(`Syncian: ${t("version {version} is out. Open the Syncian panel to update, on your other devices too.", { version: latest })}`, 15_000);
+    } catch {
+      // Offline: the next check will do.
+    }
+  }
+
+  hideHeldNotice(): void {
+    this.heldNotice?.hide();
+    this.heldNotice = null;
+  }
+
+  // Tells the server when the number of held deletions changes. Remembered
+  // across restarts and only once it got through, so that an answer given
+  // while offline still calls off the message in Telegram.
+  private reportHeld(count: number): void {
+    const key = "syncian-held-reported";
+    if (!this.connected || Number(this.app.loadLocalStorage(key) ?? 0) === count) return;
+    this.api.reportHeldDeletions(count).then(
+      () => this.app.saveLocalStorage(key, String(count)),
+      () => undefined // offline, or a server from before this existed
+    );
   }
 
   async resumeIfPaid(): Promise<void> {
@@ -691,6 +831,13 @@ export default class ObsyncPlugin extends Plugin {
     if (leaf) await this.app.workspace.revealLeaf(leaf);
   }
 
+  // app.setting isn't in Obsidian's published types, so don't count on it.
+  private openSettings(): void {
+    const { setting } = this.app as unknown as { setting?: { open?(): void; openTabById?(id: string): unknown } };
+    setting?.open?.();
+    setting?.openTabById?.(this.manifest.id);
+  }
+
   async activateView() {
     const existing = this.app.workspace.getLeavesOfType(VIEW_TYPE_OBSYNC);
     if (existing.length) {
@@ -729,7 +876,7 @@ export default class ObsyncPlugin extends Plugin {
   // (deleted while the plugin was off, or left behind by an old bug).
   private async gcBaseStore() {
     for (const id of await this.baseStore.list()) {
-      if (!this.syncState.files[id]) await this.baseStore.remove(id);
+      if (!this.syncState.files[id] && !id.startsWith("_")) await this.baseStore.remove(id);
     }
   }
 
@@ -749,8 +896,23 @@ export default class ObsyncPlugin extends Plugin {
     }
   }
 
+  // data.json, or the spare copy when that one is there but unreadable: cut
+  // off mid-write by a killed app or a full disk. One that isn't there at all
+  // was removed, and starts afresh as it always did.
+  private async readPersisted(): Promise<Partial<PersistedData> | null> {
+    const stored: unknown = await this.loadData().catch((e: unknown) => {
+      console.warn("[obsync] data.json is unreadable:", e);
+      return null;
+    });
+    if (stored && typeof stored === "object") return stored;
+    if (!(await this.app.vault.adapter.exists(`${this.pluginDir}/data.json`).catch(() => false))) return null;
+    const spare = await this.backup.newest(installIdOf(this.app));
+    if (spare) new Notice(`Syncian: ${t("the plugin's saved state was damaged, so the last good copy is in use. Nothing to do.")}`, 10_000);
+    return spare;
+  }
+
   async loadPersisted() {
-    const data = (await this.loadData()) as Partial<PersistedData> | null;
+    const data = await this.readPersisted();
     this.settings = Object.assign({}, DEFAULT_SETTINGS, data?.settings);
     // Saved before the choice existed: read it off the address.
     if (!data?.settings?.serverLocation) this.settings.serverLocation = locationFromUrl(this.settings.serverUrl);
@@ -774,6 +936,7 @@ export default class ObsyncPlugin extends Plugin {
     if (!this.syncState.vaultId && this.settings.vaultId) {
       this.syncState.vaultId = this.settings.vaultId;
     }
+    this.backup.started({ settings: this.settings });
   }
 
   // Obsidian calls this when data.json changes on disk and it wasn't us. The
@@ -820,6 +983,7 @@ export default class ObsyncPlugin extends Plugin {
     await this.saveData(data);
     this.lastSaved = snapshot;
     this.lastSavedSyncAt = syncedAt;
+    await this.backup.saved(data);
   }
 
   // Kept for settings-tab convenience.

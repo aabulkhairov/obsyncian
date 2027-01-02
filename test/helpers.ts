@@ -3,7 +3,7 @@ import { FakeApp } from "./obsidian-mock";
 import { FakeApi } from "./fake-api";
 import { ApiClient } from "../src/api";
 import { BaseStore } from "../src/basestore";
-import { ConfigFile, ConfigStore } from "../src/configstore";
+import { ConfigFile, ConfigStore, neverSyncedHidden } from "../src/configstore";
 import { Codec, PlainCodec } from "../src/codec";
 import { SyncEngine, emptySyncState, type ConflictMode } from "../src/sync";
 
@@ -34,6 +34,13 @@ export class MemoryConfigStore implements ConfigStore {
   owns(path: string): boolean {
     if (path !== this.root && !path.startsWith(this.root + "/")) return false;
     return !this.excludes.some((e) => path === e || path.startsWith(e + "/"));
+  }
+  listError: Error | null = null;
+  async listHidden(folder: string): Promise<ConfigFile[]> {
+    if (this.listError) throw this.listError;
+    return [...this.map.entries()]
+      .filter(([p]) => p.startsWith(folder + "/") && !neverSyncedHidden(p))
+      .map(([path, v]) => ({ path, mtime: v.mtime, size: v.size }));
   }
   async list(): Promise<ConfigFile[]> {
     return [...this.map.entries()]
@@ -78,7 +85,7 @@ export function makeClient(
     `${configDir}/plugins/obsyncian`,
     `${configDir}/workspace.json`,
   ]);
-  const flags = { syncConfig: false, conflictMode: "merge" as ConflictMode, saves: 0 };
+  const flags = { syncConfig: false, conflictMode: "merge" as ConflictMode, saves: 0, hidden: [] as string[] };
   const state = emptySyncState();
   // Which vault this client syncs; tests switch it the way settings would.
   const vaultRef = { id: "1" };
@@ -95,6 +102,7 @@ export function makeClient(
       saveState: async () => { flags.saves++; },
       excludes: () => excluded,
       syncConfig: () => flags.syncConfig,
+      hiddenFolders: () => flags.hidden,
       conflictMode: () => flags.conflictMode,
     }
   );
