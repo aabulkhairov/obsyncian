@@ -41,6 +41,40 @@ describe("files on disk that Obsidian's index doesn't list yet", () => {
   });
 });
 
+describe("the place a file goes to is held by one Obsidian doesn't list", () => {
+  const hold = (d: Device, path: string, text: string) => { d.vault.unindexed.add(path); d.vault.unindexedText.set(path, text); };
+  const others = (d: Device) => Object.entries(d.vault.snapshot()).filter(([p]) => p.includes("(conflict ")).map(([, text]) => text);
+
+  it.each([["pure move", BODY], ["moved and edited", BODY + "seven\n"]])("%s: a different file there is kept under another name", async (_l, text) => {
+    const { a, b } = await pair({ "x.md": BODY, "keep.md": "k" });
+    hold(b, "y.md", "other text");
+    a.vault._rename("x.md", "y.md", true);
+    if (text !== BODY) a.write("y.md", text);
+    const { errors } = await settle([a, b]);
+    expect(errors).toEqual([]); // "Destination file already exists!" on every sync
+    expect(b.vault.read("y.md")).toBe(text);
+    expect(b.vault.read("x.md")).toBeNull();
+    expect(others(b)).toEqual(["other text"]);
+    expect(a.vault.snapshot()).toEqual(b.vault.snapshot());
+  });
+  it("the same content there: one copy is left", async () => {
+    const { a, b } = await pair({ "x.md": BODY, "keep.md": "k" });
+    hold(b, "y.md", BODY);
+    a.vault._rename("x.md", "y.md", true);
+    expect((await settle([a, b])).errors).toEqual([]);
+    expect(b.vault.snapshot()).toEqual({ "y.md": BODY, "keep.md": "k" });
+    expect([...b.vault.unindexed]).toEqual([]);
+  });
+  it("a new note arrives there", async () => {
+    const { a, b } = await pair({ "keep.md": "k" });
+    hold(b, "y.md", "other text");
+    a.write("y.md", BODY);
+    expect((await settle([a, b])).errors).toEqual([]); // "File already exists."
+    expect(b.vault.read("y.md")).toBe(BODY);
+    expect(others(b)).toEqual(["other text"]);
+  });
+});
+
 describe("the trash refuses", () => {
   // Real fileManager.trashFile: when the system trash fails it shows a notice
   // and returns false. It does not throw.

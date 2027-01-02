@@ -1020,9 +1020,7 @@ export class SyncEngine {
   private async makeRoom(path: string, forId: string): Promise<void> {
     const file = this.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile)) return;
-    const wanted = normalizePath(creatableName(conflictPath(path)));
-    let aside = wanted;
-    for (let n = 2; this.app.vault.getAbstractFileByPath(aside); n++) aside = wanted.replace(/\)(\.[^./]*)?$/, ` ${n})$1`);
+    const aside = await this.asideName(path);
     await this.app.vault.rename(file, aside);
     this.noteOwnChange(path, null);
     this.noteOwnWrite(aside);
@@ -1032,6 +1030,29 @@ export class SyncEngine {
       this.standingRenames.set(aside, id);
       this.updateEntry(id, { ...kept, path: aside, serverPath: e.serverPath ?? serverSpelling ?? path });
     }
+  }
+
+  // The same for a file that is on disk while Obsidian doesn't list it: it
+  // refuses to put anything there ("Destination file already exists!" for a
+  // move, "File already exists." for a new file, on every sync), and there is
+  // no TFile to move. One that holds what is coming (`hash`) is a spare copy
+  // and goes; any other is kept under a conflict-copy name. One of our synced
+  // files is left alone: Obsidian hasn't caught up with it yet.
+  private async clearUnlisted(path: string, forId: string, hash: () => Promise<string>): Promise<void> {
+    const { vault } = this.app;
+    if (vault.getAbstractFileByPath(path) || this.othersAt(path, forId).length > 0 || !(await this.unlisted(path))) return;
+    if ((await vault.adapter.stat(path))?.type !== "file") return;
+    if (await sha256Hex(await vault.adapter.readBinary(path)) === await hash()) await vault.adapter.remove(path);
+    else await vault.adapter.rename(path, await this.asideName(path));
+  }
+
+  // A free conflict-copy name for the file at `path`.
+  private async asideName(path: string): Promise<string> {
+    const wanted = normalizePath(creatableName(conflictPath(path)));
+    const taken = async (p: string) => this.app.vault.getAbstractFileByPath(p) !== null || await this.app.vault.adapter.exists(p).catch(() => false);
+    let aside = wanted;
+    for (let n = 2; await taken(aside); n++) aside = wanted.replace(/\)(\.[^./]*)?$/, ` ${n})$1`);
+    return aside;
   }
 
   private othersAt(path: string, fileId: string): [string, IndexEntry][] {
@@ -1521,6 +1542,7 @@ export class SyncEngine {
       else if (file instanceof TFile && (pure || !this.app.vault.getAbstractFileByPath(path))) {
         const from = entry.path;
         await this.ensureFolder(path);
+        await this.clearUnlisted(path, change.file_id, async () => sha256Hex(await this.app.vault.readBinary(file)));
         // vault.rename, not fileManager.renameFile: that one rewrites links in
         // other notes, and unless "Automatically update internal links" is on,
         // opens a dialog ("Update links: Always update / Just once / Do not
@@ -1589,6 +1611,7 @@ export class SyncEngine {
       }
     }
 
+    if (!entry) await this.clearUnlisted(path, change.file_id, () => sha256Hex(plaintext));
     await this.writeLocal(path, plaintext);
     const written = this.app.vault.getAbstractFileByPath(path);
     if (!(written instanceof TFile)) {
