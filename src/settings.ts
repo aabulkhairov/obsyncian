@@ -1,4 +1,5 @@
 import { App, Modal, Notice, Platform, PluginSettingTab, Setting } from "obsidian";
+import { ConnectDeviceModal } from "./devicelink";
 import { hiddenFolderName } from "./configstore";
 import { ApiError, DEFAULT_SERVER_URL, MIRROR_SERVER_URL, findVaultByName, vaultLabel, type VaultDeletionPreview, type VaultInfo } from "./api";
 import { makeKeyCheck, unlock } from "./crypto";
@@ -178,8 +179,14 @@ export const TELEGRAM_CODE_RE = /^[0-9A-Z]{1,6}-\d{6}$/i;
 // its own row.
 export const INSTALL_ID_RE = /^[0-9A-Z]{4}$/;
 
-// This install's id: one per device and vault, from Obsidian's local storage,
-// which no file sync can copy. Made on first use.
+// What this device calls itself when it logs in.
+export function deviceNameOf(app: App): string {
+  return deviceLabel(Platform.isMobile, app.vault.getName(), installIdOf(app));
+}
+
+// This install's id: one per device and vault, from Obsidian's local storage
+// (app.loadLocalStorage, Obsidian 1.8.7+, hence manifest minAppVersion),
+// which no file sync can copy, unlike data.json. Made on first use.
 export function installIdOf(app: App): string {
   const key = "syncian-install-id";
   const stored: unknown = app.loadLocalStorage(key);
@@ -381,6 +388,13 @@ export class ObsyncSettingTab extends PluginSettingTab {
           new Notice(`Syncian: ${t("vault unlinked. This device is still signed in to your account — use Log out above to free its device slot.")}`, 8000);
         })
       );
+
+    if (!s.encryption && !s.needsPassphrase) {
+      new Setting(containerEl)
+        .setName(t("Connect another device"))
+        .setDesc(t("Shows a QR code that signs your phone or another computer in to this vault."))
+        .addButton((btn) => btn.setButtonText(t("Show the code")).onClick(() => new ConnectDeviceModal(this.plugin).open()));
+    }
 
     new Setting(containerEl)
       .setName(t("Delete from the cloud"))
@@ -781,15 +795,7 @@ export class ObsyncSettingTab extends PluginSettingTab {
   }
 
   private deviceName(): string {
-    return deviceLabel(Platform.isMobile, this.app.vault.getName(), this.installId());
-  }
-
-  // Kept in Obsidian's local storage (app.loadLocalStorage, Obsidian 1.8.7+,
-  // hence manifest minAppVersion), which is per device and per vault and
-  // never synced — unlike data.json, which plugin & settings sync can copy
-  // to another device along with the id.
-  private installId(): string {
-    return installIdOf(this.app);
+    return deviceNameOf(this.app);
   }
 
   private async completeLogin(token: string, identity: string, email: string): Promise<void> {

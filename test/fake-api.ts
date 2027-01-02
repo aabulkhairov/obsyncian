@@ -1,7 +1,7 @@
 // In-memory reimplementation of the server's sync semantics (mirrors
 // CommitFileChange + ChangesController on the Rails side) so two SyncEngines
 // can be driven against a shared "server" without network or Rails.
-import { ApiError, ChangeRecord, ChangesPage, CommitPayload, type VaultInfo } from "../src/api";
+import { ApiError, ChangeRecord, ChangesPage, CommitPayload, type DeletedVersion, type VaultInfo } from "../src/api";
 
 interface ServerEntry {
   file_id: string;
@@ -282,6 +282,12 @@ export class FakeApi {
       blob_key: payload.deleted ? null : rename ? existing!.blob_key : (payload.blob_key ?? null),
       deleted: payload.deleted ?? false,
     };
+    if (!rename && existing?.blob_key && existing.blob_key !== payload.blob_key) {
+      this.retired.push({
+        id: this.retired.length + 1, file_id: payload.file_id, blob_key: existing.blob_key, size: existing.size,
+        ciphertext_hash: existing.ciphertext_hash, superseded_at: new Date(Date.UTC(2027, 0, 2, 9, this.retired.length)).toISOString(),
+      });
+    }
     vault.entries.set(payload.file_id, entry);
     return { ...entry, latest_revision: vault.latestRevision };
   }
@@ -297,5 +303,22 @@ export class FakeApi {
       }
     }
     return { downloads };
+  }
+
+  // Contents that were replaced or deleted (BlobVersion on the real server).
+  retired: (Omit<DeletedVersion, "encrypted_path"> & { blob_key: string })[] = [];
+
+  async fileVersions(_vaultId: string, fileId: string) {
+    return { versions: this.retired.filter((v) => v.file_id === fileId).reverse(), has_more: false };
+  }
+
+  async deletedFiles(vaultId: string) {
+    const last = new Map(this.retired.map((v) => [v.file_id, v]));
+    const gone = [...this.store(vaultId).entries.values()].filter((e) => e.deleted && last.has(e.file_id));
+    return { versions: gone.map((e) => ({ ...last.get(e.file_id)!, encrypted_path: e.encrypted_path })), has_more: false };
+  }
+
+  async versionDownload(_vaultId: string, id: number) {
+    return { get_url: this.retired[id - 1].blob_key };
   }
 }

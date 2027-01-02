@@ -61,6 +61,19 @@ export interface CommitPayload {
   deleted?: boolean;
 }
 
+// What a file held until superseded_at, when it was replaced or deleted.
+export interface FileVersion {
+  id: number;
+  size: number;
+  superseded_at: string;
+  ciphertext_hash: string | null; // null for versions from before 2027
+}
+
+export interface DeletedVersion extends FileVersion {
+  file_id: string;
+  encrypted_path: string;
+}
+
 export interface VaultDeletionPreview {
   name: string;
   files: number;
@@ -351,6 +364,20 @@ export class ApiClient {
     return this.req("POST", "/v1/auth/telegram/verify", { code, device_name: deviceName }, false);
   }
 
+  // A one-time link that connects another device (see devicelink.ts), what
+  // one leads to, and using it.
+  createDeviceLink(vaultId: string): Promise<{ link_token: string; expires_in: number }> {
+    return this.req("POST", `/v1/vaults/${vaultId}/device_link`, {});
+  }
+
+  previewDeviceLink(token: string): Promise<{ identity: string; vault: VaultInfo }> {
+    return this.req("POST", "/v1/auth/link/preview", { link_token: token }, false);
+  }
+
+  redeemDeviceLink(token: string, deviceName: string): Promise<{ token: string; email: string | null; identity: string; vault: VaultInfo }> {
+    return this.req("POST", "/v1/auth/link", { link_token: token, device_name: deviceName }, false);
+  }
+
   // Ends this device's login on the server, which frees its device slot.
   logout(): Promise<void> {
     return this.req("DELETE", "/v1/auth/session", undefined, true, 5_000);
@@ -427,6 +454,20 @@ export class ApiClient {
 
   presignDownloads(vaultId: string, fileIds: string[]): Promise<{ downloads: { file_id: string; get_url: string }[] }> {
     return this.req("POST", `/v1/vaults/${vaultId}/downloads`, { file_ids: fileIds });
+  }
+
+  // Earlier contents of a file, newest first, and the last content of every
+  // deleted one. `before`: the last id of the previous page.
+  fileVersions(vaultId: string, fileId: string, before?: number): Promise<{ versions: FileVersion[]; has_more: boolean }> {
+    return this.req("GET", `/v1/vaults/${vaultId}/versions?file_id=${encodeURIComponent(fileId)}${before ? `&before=${before}` : ""}`);
+  }
+
+  deletedFiles(vaultId: string, before?: number): Promise<{ versions: DeletedVersion[]; has_more: boolean }> {
+    return this.req("GET", `/v1/vaults/${vaultId}/deleted_files${before ? `?before=${before}` : ""}`);
+  }
+
+  versionDownload(vaultId: string, id: number): Promise<{ get_url: string }> {
+    return this.req("POST", `/v1/vaults/${vaultId}/versions/${id}/download`, {});
   }
 
   // The server names a site by its own address, obsyncian.com. Someone using

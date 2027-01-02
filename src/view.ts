@@ -5,6 +5,7 @@ import type ObsyncPlugin from "./main";
 import { HeldDeletionsModal, SyncHistoryModal, addAnswers, heldTitle } from "./historyview";
 import { formatBytes } from "./util";
 import { SECOND_SYNC_TEXT, SECOND_SYNC_TITLE } from "./settings";
+import { VersionsModal } from "./versionsview";
 
 export const VIEW_TYPE_OBSYNC = "obsync-status-view";
 
@@ -145,6 +146,7 @@ export class ObsyncStatusView extends ItemView {
 
     const historyBtn = buttons.createEl("button", { text: t("History") });
     historyBtn.onclick = () => new SyncHistoryModal(this.plugin).open();
+    if (this.plugin.connected) buttons.createEl("button", { text: t("Deleted files") }).onclick = () => new VersionsModal(this.plugin, null).open();
 
     this.renderProblems(el);
     this.renderLastReport(el);

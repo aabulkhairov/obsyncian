@@ -3,7 +3,7 @@ import { ApiClient, ApiError, ChangeRecord, CommitPayload, isExpiredLink, isInte
 import { BaseStore } from "./basestore";
 import { ConfigFile, ConfigStore, neverSyncedHidden } from "./configstore";
 import { Codec } from "./codec";
-import { isMergeablePath, merge3Markers, mergeJson, mergeUnion, tryDecodeUtf8 } from "./merge";
+import { isCanvasPath, isMergeablePath, merge3Markers, mergeCanvas, mergeJson, mergeUnion, tryDecodeUtf8 } from "./merge";
 import { classify, pathTraits, type Problem, type ProblemCode, type Stage } from "./diagnose";
 import { FOLDERS_PATH, PROTOCOL_FOLDERS, decodeFolders, encodeFolders, folderKey, nextFolders, type FolderState } from "./folders";
 import { t, tn } from "./i18n";
@@ -277,7 +277,10 @@ function isBundledCodePath(path: string): boolean {
   return path.includes("/plugins/") || path.includes("/themes/");
 }
 
-const MAX_FILE_SIZE = 200 * 1024 * 1024;
+// The largest file any plan allows (Plus). Anything bigger would be refused by
+// the server anyway, so it is listed as too large without being read: on a
+// phone, reading it into memory alone can crash the app.
+export const MAX_FILE_SIZE = 250 * 1024 * 1024;
 // A single oversized file: skip just it and keep syncing the rest. It'll
 // keep failing every cycle until the file itself changes or the owner's plan
 // does, so don't re-attempt it in between (that'd be pure waste and, left
@@ -299,6 +302,9 @@ const PROGRESS_YIELD_EVERY = 25;
 // larger file still goes through, on its own).
 const PUSH_BATCH_BYTES = 32 * 1024 * 1024;
 const PULL_SLICE_BYTES = 32 * 1024 * 1024;
+// What a pull brings to a device before everything else: the text. Images,
+// PDFs and recordings that are new here follow once every note is in place.
+const NOTE_EXTENSIONS = new Set(["md", "txt", "canvas", "base"]);
 // Files per group when the server has no batch endpoints and each file is
 // still its own presign + commit.
 const UNBATCHED_GROUP = 20;
@@ -496,6 +502,8 @@ export class SyncEngine {
   // without a record after that pull is stuck the same way (see pull).
   private refusedNew = new Set<string>();
   private lastRescanAt = 0;
+  // Attachments the current pull has put off until the notes are in.
+  private attachmentsLeft: PendingChange[] = [];
   // Downloads this cycle that a lost connection cut off (see applyTracked).
   private interruptedIds = new Set<string>();
   // What the engine itself did to the vault, so the plugin can tell its own
@@ -596,6 +604,7 @@ export class SyncEngine {
     this.running = true;
     const report: SyncReport = { pulled: 0, pushed: 0, deletedLocal: 0, deletedRemote: 0, conflicts: 0, merged: 0, renamed: 0, changes: [], errors: [], reportable: [], problems: [], configApplied: 0, deferred: [], unwritablePaths: [], caseClashes: [], quotaBlocked: false, paymentRequired: false, vaultGone: false, heldDeletions: 0, interrupted: 0, offline: false, signedOut: false, vaultFrozen: false, vaultReplaced: null };
     this.interruptedIds.clear();
+    this.attachmentsLeft = [];
     const decision = this.heldDecision;
     this.heldDecision = null;
     this.hidden = [...this.cb.hiddenFolders()]; // one answer for the whole cycle
@@ -718,6 +727,7 @@ export class SyncEngine {
     let skipDeletedThrough: number | undefined;
     let processed = 0;
     await this.pullPages(report, startCursor, fresh, skipDeletedThrough, processed);
+    await this.applyParked(this.attachmentsLeft.splice(0), report);
     if (this.state.folders) delete this.state.folders.searching;
     if (this.hidden.length || this.state.hiddenPulled) this.state.hiddenPulled = [...this.hidden];
 
@@ -744,20 +754,47 @@ export class SyncEngine {
       this.state.cursor = 0;
       try {
         await this.pullPages(report, 0, false, undefined, 0);
+        await this.applyParked(this.attachmentsLeft.splice(0), report);
       } finally {
         this.state.cursor = Math.max(this.state.cursor, resume);
       }
     }
     for (const revision of this.ownRevisions) if (revision <= this.state.cursor) this.ownRevisions.delete(revision);
 
-    const retry = due.filter((p) => this.state.pending?.[p.change.file_id] === p).map((p) => p.change);
-    if (retry.length) {
-      const blobs = await this.prefetchBlobs(retry, report);
-      await this.markApplying(retry, blobs);
-      for (const change of retry) await this.applyTracked(change, report, blobs);
+    await this.applyParked(due, report);
+  }
+
+  // Applies parked changes that are still the latest word on their file.
+  private async applyParked(parked: PendingChange[], report: SyncReport): Promise<void> {
+    const changes = parked.filter((p) => this.state.pending?.[p.change.file_id] === p).map((p) => p.change);
+    let done = 0;
+    for (const slice of slicesBySize(changes, PULL_SLICE_BYTES)) {
+      const blobs = await this.prefetchBlobs(slice, report);
+      await this.markApplying(slice, blobs);
+      for (const change of slice) {
+        await this.applyTracked(change, report, blobs);
+        if (++done % PROGRESS_YIELD_EVERY === 0) await yieldToRenderer();
+      }
+      this.cb.onStatus(progressText(t("pulling attachments"), done, changes.length));
       await this.settleApplying();
       await this.cb.saveState();
     }
+  }
+
+  // An attachment this device doesn't have yet waits until the notes are in:
+  // on a new phone they are what the person came for, and a few videos ahead
+  // of them in the feed would hold them up for minutes. It is parked like a
+  // change that couldn't be applied, so it survives the app being closed
+  // halfway, and a newer change to the same file replaces it.
+  private async leaveForLater(change: ChangeRecord): Promise<boolean> {
+    if (change.deleted || this.state.files[change.file_id] || this.unconfirmed.has(change.file_id)) return false;
+    let path: string;
+    try { path = normalizePath(await this.codec.decodePath(change.encrypted_path)); } catch { return false; }
+    if (path === FOLDERS_PATH || this.viaAdapter(path) || NOTE_EXTENSIONS.has(extensionOf(path))) return false;
+    const parked: PendingChange = { change, attempts: 0, nextAt: 0 };
+    (this.state.pending ??= {})[change.file_id] = parked;
+    this.attachmentsLeft.push(parked);
+    return true;
   }
 
   private async pullPages(
@@ -776,7 +813,10 @@ export class SyncEngine {
       // A page is applied in slices bounded by bytes: a slice's blobs are all
       // downloaded before any is written, so a page of large attachments
       // taken whole could be gigabytes in memory.
-      for (const slice of slicesBySize(page.changes, PULL_SLICE_BYTES)) {
+      const later = new Set<ChangeRecord>();
+      for (const change of page.changes) if (await this.leaveForLater(change)) later.add(change);
+      processed += later.size;
+      for (const slice of slicesBySize(page.changes.filter((c) => !later.has(c)), PULL_SLICE_BYTES)) {
         const blobs = await this.prefetchBlobs(slice, report);
         await this.markApplying(slice, blobs);
         for (const change of slice) {
@@ -796,6 +836,8 @@ export class SyncEngine {
           if (processed % PROGRESS_YIELD_EVERY === 0) await yieldToRenderer();
         }
       }
+      // Everything on the page is applied or parked by now.
+      for (const change of later) this.state.cursor = Math.max(this.state.cursor, change.revision);
       await this.cb.saveState();
       await this.settleApplying();
       if (!page.has_more) {
@@ -1607,7 +1649,7 @@ export class SyncEngine {
     }
 
     let merged: { bytes: ArrayBuffer; conflict: boolean; union?: boolean } | null =
-      entry && mergeable ? await this.tryMerge(change.file_id, entry, localBytes, plaintext) : null;
+      entry && mergeable ? await this.tryMerge(change.file_id, path, entry, localBytes, plaintext) : null;
 
     if (!merged && mergeable) {
       const baseBytes = await this.base.read(change.file_id);
@@ -1622,7 +1664,9 @@ export class SyncEngine {
       }
       const local = tryDecodeUtf8(localBytes);
       const remote = tryDecodeUtf8(plaintext);
-      const union = local !== null && remote !== null ? mergeUnion(local, remote) : null;
+      const canvas = isCanvasPath(path) && local !== null && remote !== null ? mergeCanvas(null, local, remote) : null;
+      if (canvas) merged = { bytes: new TextEncoder().encode(canvas.text).buffer as ArrayBuffer, conflict: canvas.conflict };
+      const union = !isCanvasPath(path) && local !== null && remote !== null ? mergeUnion(local, remote) : null;
       if (union) {
         merged = { bytes: new TextEncoder().encode(union.text).buffer as ArrayBuffer, conflict: union.overlap, union: true };
       }
@@ -1805,6 +1849,7 @@ export class SyncEngine {
   // setting) whether to keep that or fall back to a conflict copy.
   private async tryMerge(
     fileId: string,
+    path: string,
     entry: IndexEntry,
     localBytes: ArrayBuffer,
     remoteBytes: ArrayBuffer
@@ -1815,7 +1860,9 @@ export class SyncEngine {
     const local = tryDecodeUtf8(localBytes);
     const remote = tryDecodeUtf8(remoteBytes);
     if (base === null || local === null || remote === null) return null;
-    const { text, conflict } = merge3Markers(base, local, remote);
+    const merged = isCanvasPath(path) ? mergeCanvas(base, local, remote) : merge3Markers(base, local, remote);
+    if (!merged) return null;
+    const { text, conflict } = merged;
     return { bytes: new TextEncoder().encode(text).buffer, conflict };
   }
 
@@ -2011,9 +2058,16 @@ export class SyncEngine {
     indexed: [string, IndexEntry] | undefined,
     read: () => Promise<ArrayBuffer>
   ): Promise<PushJob | null> {
-    if (size > MAX_FILE_SIZE) return null;
     const block = this.blocked.get(path);
-    if (block && block.size === size && block.mtime === mtime && Date.now() < (block.nextAt ?? Infinity)) return null;
+    if (block && block.size === size && block.mtime === mtime) {
+      if (Date.now() < (block.nextAt ?? Infinity)) return null;
+    } else if (block) {
+      this.blocked.delete(path); // it was about the file as it used to be
+    }
+    if (size > MAX_FILE_SIZE) {
+      this.blocked.set(path, { size, mtime, code: "file_too_large" });
+      return null;
+    }
     const [fileId, entry] = indexed ?? [crypto.randomUUID(), undefined];
     if (entry && entry.serverPath === undefined && entry.mtime === mtime && entry.size === size) return null;
 

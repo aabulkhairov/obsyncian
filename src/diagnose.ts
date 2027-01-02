@@ -95,7 +95,7 @@ const TEXT = {
   },
   too_large: {
     title: "Over your plan's file size limit",
-    hint: "These files are larger than your plan allows per file, so they stay on this device. A larger plan raises the limit.",
+    hint: "These files are larger than your plan allows per file, so they stay on this device. A larger plan raises the limit, up to 250 MB per file.",
   },
   forbidden_name: {
     title: "Name Obsidian won't create",
